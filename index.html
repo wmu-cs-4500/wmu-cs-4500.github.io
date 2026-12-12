@@ -58,6 +58,11 @@ That's useful for review, and for screen readers.</p>
 <li><a href="11_ownership_election.html" target="_blank" rel="noopener">Ownership election: one nightly job, three replicas</a><br><span class="desc">A nightly job run on every replica sends every email three times; a Redis lease elects one replica and survives a crash; a frozen leader writes after its lease ran out; and a fencing token makes the database reject it. Real output from three Django processes, PostgreSQL, and Redis.</span></li>
 <li><a href="11_leader_follower.html" target="_blank" rel="noopener">Leader–follower replication: StudyHall on a PostgreSQL leader and follower</a><br><span class="desc">A Django database router sends writes to the leader and reads to a follower; a lagging follower turns a 201 into a 404 for the user who just wrote, and reading that user&#x27;s data from the leader fixes it; a failover loses a write that already got a 201; and a synchronous follower keeps it, at the cost of waiting. Real output from Django and PostgreSQL streaming replication.</span></li>
 </ul>
+<h2>Module 12 · Distributed Systems Patterns II</h2>
+<ul class="anims">
+<li><a href="12_work_queue.html" target="_blank" rel="noopener">The work queue: StudyHall’s group exports, queued in Redis</a><br><span class="desc">A view queues an export and answers 202 at once, and the queue holds the work while no worker runs; three pull-based workers finish 24 jobs three times as fast as one; and a job that fails every time is retried forever until a dead-letter queue takes it aside. Real output from Django, Redis, and worker processes.</span></li>
+<li><a href="12_reconciliation.html" target="_blank" rel="noopener">Periodic reconciliation: keeping the right number of export workers running</a><br><span class="desc">A loop compares a desired worker count with the workers that are alive and closes the gap: it replaces a killed worker and follows scale-ups and scale-downs; killed mid-cycle, it simply runs again; and counting only ready workers makes it start four times too many. Real output.</span></li>
+</ul>
 </div>
 </body>
 </html>

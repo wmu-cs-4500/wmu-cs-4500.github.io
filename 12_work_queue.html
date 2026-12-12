@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The work queue pattern · CS 4500</title>
+<style>
+:root {
+  --teal: #1C7293; --ink: #1A1A1A; --muted: #55606a; --rule: #d6dce1; --tint: #F2F7F9;
+  --req: #1C7293; --resp: #2E7D32; --bad: #C62828; --retry: #6A4C93; --warn: #8A5300;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: #fff;
+  font: 400 1.05rem/1.5 Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+header { border-bottom: 3px solid var(--rule); padding: 14px 24px 10px; }
+.kicker { margin: 0; color: var(--teal); font-weight: 700; font-size: .9rem; letter-spacing: .05em; text-transform: uppercase; }
+h1 { margin: 2px 0 0; font: 700 1.75rem/1.25 "Noto Serif", Georgia, "Times New Roman", serif; }
+.sub { margin: 4px 0 0; color: var(--muted); }
+main.anim { max-width: 1180px; margin: 0 auto; padding: 14px 20px 40px; }
+button, select { font: inherit; font-size: .95rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.tabs button { border: 1px solid var(--teal); background: #fff; color: var(--teal); border-radius: 18px; padding: 5px 14px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--teal); color: #fff; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.controls button { border: 1px solid #9fb0bb; background: #fff; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+.controls button.primary { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 700; }
+.controls button:disabled { opacity: .45; cursor: default; }
+.controls label { margin-left: 6px; color: var(--muted); }
+.stepnum { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid #f0a500; outline-offset: 2px; }
+svg.stage { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 10px; background: #fff; }
+.caption { min-height: 4.6em; margin: 12px 0 6px; padding: 10px 16px; font-size: 1.2rem; line-height: 1.45;
+  background: var(--tint); border-left: 6px solid var(--teal); border-radius: 4px; }
+.keys { margin: 4px 0 14px; color: var(--muted); font-size: .9rem; }
+kbd { font: .85em ui-monospace, Menlo, Consolas, monospace; border: 1px solid #b9c3ca; border-radius: 4px; padding: 0 4px; background: #f7f9fa; }
+.transcript { border-top: 1px solid var(--rule); padding-top: 8px; }
+.transcript summary { cursor: pointer; color: var(--teal); font-weight: 700; }
+.transcript h3 { margin: 14px 0 4px; font-size: 1.05rem; }
+.transcript ol { margin-top: 4px; } .transcript li { margin-bottom: 4px; max-width: 80ch; }
+
+/* ---- SVG ---- */
+svg text { white-space: pre; font-family: Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; fill: var(--ink); }
+svg .mono, svg .pkt text { font-family: ui-monospace, Menlo, Consolas, "Courier New", monospace; }
+.wire { stroke: #9aa7b0; stroke-width: 3; stroke-dasharray: 2 6; stroke-linecap: round; }
+.router { fill: #fff; stroke: #9aa7b0; stroke-width: 2; }
+.netlabel { fill: var(--muted); font-size: 15px; font-style: italic; }
+.node { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2.5; }
+.nodettl { font-size: 21px; font-weight: 700; }
+.nodesub { fill: var(--muted); font-size: 14px; }
+.stat { font-size: 14px; font-weight: 700; fill: var(--teal); }
+.pkt rect { fill: var(--req); }
+.pkt text { fill: #fff; font-size: 13px; }
+.pkt.resp rect { fill: var(--resp); }
+.pkt.retry rect { fill: var(--retry); }
+.pkt.lost rect { fill: var(--bad); }
+.pkt.dim rect { fill: #8d99a2; }
+.pkt.small rect { fill: #4b8fab; }
+.xmark circle { fill: #fff; stroke: var(--bad); stroke-width: 3; }
+.xmark path { stroke: var(--bad); stroke-width: 4; stroke-linecap: round; }
+.xmark text { fill: var(--bad); font-weight: 700; font-size: 14px; }
+.clock text { font-size: 24px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.timer text { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.timer .track { fill: #e3e8ec; } .timer .bar { fill: var(--teal); }
+.timer .tick { stroke: var(--bad); stroke-width: 2; } .timer .ticklbl { font-size: 11px; font-weight: 400; fill: var(--bad); }
+.timer.late text { fill: var(--bad); } .timer.late .bar { fill: var(--bad); }
+.bubble path { fill: #FFF8E6; stroke: var(--warn); stroke-width: 1.5; }
+.bubble text { font-size: 14px; fill: #4a3000; }
+.bubble.good path { fill: #EAF6EB; stroke: var(--resp); } .bubble.good text { fill: #1e4d21; }
+.db .cyl { fill: #F4F6F8; stroke: #6f7f8a; stroke-width: 2; }
+.db .ttl { font-size: 14px; font-weight: 700; fill: var(--muted); }
+.db .t { font-size: 13px; }
+.db.alert .cyl { stroke: var(--bad); stroke-width: 3; fill: #FDECEC; }
+.db.ok .cyl { stroke: var(--resp); stroke-width: 3; fill: #EAF6EB; }
+.panel rect { fill: #1f2a30; }
+.panel .ttl { fill: #9fd3e6; font-size: 13px; font-weight: 700; letter-spacing: .05em; }
+.panel .t { fill: #f2f2f2; font-size: 14px; }
+.note rect { fill: var(--tint); stroke: var(--teal); stroke-width: 2; }
+.note .ttl { font-size: 17px; font-weight: 700; fill: var(--teal); }
+.note .t { font-size: 15px; }
+.seq-ttl { font-size: 18px; font-weight: 700; }
+.seq-clock { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.seq-actor rect { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2; }
+.seq-actor text { font-size: 14px; font-weight: 700; }
+.lifeline { stroke: #9aa7b0; stroke-width: 2; stroke-dasharray: 5 5; }
+.arr-req { stroke: var(--req); stroke-width: 2.2; }
+.arr-resp { stroke: var(--resp); stroke-width: 2.2; }
+.seq-lbl { font-size: 11.5px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.seq-lbl.resp { fill: var(--resp); }
+.divider { stroke: var(--rule); stroke-width: 2; }
+.big-note .t { font-size: 17px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* ---------- TDD stage ---------- */
+.tdd-box > rect, .tdd-outer > rect { fill: #fff; stroke: #c9d3d9; stroke-width: 1.5; }
+.tdd-box .ttl, .tdd-outer .ttl { font-size: 11px; font-weight: 700; letter-spacing: .06em; fill: var(--muted); }
+.tdd-outer .t { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.tdd-outer.red > rect { fill: #FDECEC; stroke: var(--bad); stroke-width: 2.5; }
+.tdd-outer.red .t { fill: var(--bad); font-weight: 700; }
+.tdd-outer.green > rect { fill: #E8F5E9; stroke: var(--resp); stroke-width: 2.5; }
+.tdd-outer.green .t { fill: var(--resp); font-weight: 700; }
+.tdd-loop { fill: none; stroke: #8a939b; stroke-width: 1.5; }
+.tdd-pill rect { fill: #fff; stroke-width: 2; }
+.tdd-pill text { font-size: 11.5px; font-weight: 700; }
+.tdd-pill.red rect { stroke: var(--bad); } .tdd-pill.red text { fill: var(--bad); }
+.tdd-pill.green rect { stroke: var(--resp); } .tdd-pill.green text { fill: var(--resp); }
+.tdd-pill.refactor rect { stroke: var(--retry); } .tdd-pill.refactor text { fill: var(--retry); }
+.tdd-pill.on text { fill: #fff; }
+.tdd-pill.red.on rect { fill: var(--bad); } .tdd-pill.green.on rect { fill: var(--resp); } .tdd-pill.refactor.on rect { fill: var(--retry); }
+.tdd-list .t { font-size: 12.5px; }
+.tdd-commits .t { font: 11px ui-monospace, Menlo, Consolas, monospace; }
+.tdd-pane > rect:first-child { fill: #fff; stroke: #b7c0c6; stroke-width: 1.5; }
+.tdd-pane .tbar { fill: #eef1f3; }
+.tdd-pane .ttl { font: 700 12px ui-monospace, Menlo, Consolas, monospace; fill: #44505a; }
+.tdd-pane .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #1a1a1a; }
+.tdd-pane.active > rect:first-child { stroke: #B26A00; stroke-width: 3; }
+.tdd-pane.active .tbar { fill: #FFF1D0; }
+.tdd-term > rect { fill: #1f2a30; stroke: #1f2a30; stroke-width: 3; }
+.tdd-term .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #e6edf3; }
+.tdd-term.fail > rect { stroke: var(--bad); } .tdd-term.pass > rect { stroke: var(--resp); } .tdd-term.err > rect { stroke: #B26A00; }
+/* line tags: {add} {del} {dim} {fail} {pass} {err} {now} {done} */
+.ln-add { fill: #1a7f37; font-weight: 700; }
+.ln-del { fill: #cf222e; text-decoration: line-through; }
+.ln-dim { fill: #8a939b; }
+.ln-fail { fill: #cf222e; font-weight: 700; }
+.ln-pass { fill: #1a7f37; font-weight: 700; }
+.ln-err { fill: #9a5b00; font-weight: 700; }
+.ln-now { fill: var(--teal); font-weight: 700; }
+.ln-done { fill: #8a939b; text-decoration: line-through; }
+.tdd-term .ln-fail { fill: #ff7b72; } .tdd-term .ln-pass { fill: #7ee787; } .tdd-term .ln-err { fill: #f0b72f; }
+.tdd-term .ln-dim { fill: #8b949e; }
+/* ---- the middleware stage ---- */
+.mw-box > rect.frame { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2; }
+.mw-box .ttl { font: 700 14px ui-monospace, Menlo, Consolas, monospace; fill: #1a1a1a; }
+.mw-box .t { font-size: 12.5px; fill: var(--muted); }
+.mw-box.ours > rect.frame { fill: #F3EEF9; stroke: var(--retry); }
+.mw-box.client > rect.frame, .mw-box.hook > rect.frame { fill: #fff; stroke: #8a99a3; }
+.mw-box.viewbox > rect.frame { fill: #fff; stroke: #1a1a1a; }
+.mw-box.done > rect.frame { fill: #F2F8F3; stroke: #7FB383; }
+.mw-box.active > rect.frame { fill: #FFF1D0; stroke: #B26A00; stroke-width: 3.5; }
+.mw-box.active .t { fill: #5a3a00; }
+.mw-box.good > rect.frame { fill: #E8F5E9; stroke: var(--resp); stroke-width: 3.5; }
+.mw-box.good .t { fill: #1e4d21; }
+.mw-box.bad > rect.frame { fill: #FDECEC; stroke: var(--bad); stroke-width: 3.5; }
+.mw-box.bad .t { fill: var(--bad); font-weight: 700; }
+.mw-box.skip > rect.frame { fill: #f3f4f5; stroke: #b7c0c6; stroke-dasharray: 5 4; }
+.mw-box.skip .ttl, .mw-box.skip .t { fill: #9aa5ad; }
+.mw-card > rect { fill: #fff; stroke: #c9d3d9; stroke-width: 1.5; }
+.mw-card .ttl { font-size: 11px; font-weight: 700; letter-spacing: .06em; fill: var(--muted); }
+.mw-card .t { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.mw-card .t.prose { font: 13px Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+.mw-card.active > rect { stroke: #B26A00; stroke-width: 3; }
+.mw-card.good > rect { stroke: var(--resp); stroke-width: 3; }
+.mw-card.bad > rect { stroke: var(--bad); stroke-width: 3; }
+.mw-dark > rect { fill: #1f2a30; stroke: #1f2a30; stroke-width: 3; }
+.mw-dark.bad > rect { stroke: var(--bad); } .mw-dark.good > rect { stroke: var(--resp); }
+.mw-dark .ttl { font: 700 11px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .04em; fill: #9fd3e6; }
+.mw-dark .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #e6edf3; }
+.mw-dark .ln-now { fill: #79c0ff; } .mw-dark .ln-fail { fill: #ff7b72; } .mw-dark .ln-pass, .mw-dark .ln-add { fill: #7ee787; }
+.mw-dark .ln-err { fill: #f0b72f; } .mw-dark .ln-dim { fill: #8b949e; }
+.mw-lane { stroke: #c9d3d9; stroke-width: 2; stroke-dasharray: 4 5; }
+.mw-lanelbl { font-size: 11.5px; fill: var(--muted); }
+.mw-mark circle { fill: var(--req); stroke: #fff; stroke-width: 2; }
+.mw-mark text { fill: #fff; font-weight: 700; font-size: 14px; }
+.mw-mark.up circle { fill: var(--resp); }
+.mw-mark.bad circle { fill: var(--bad); }
+/* ---- Module 11: replicas, shards, leases ---- */
+.rs-wire line { stroke: #c9d3d9; stroke-width: 2.5; }
+.rs-wire.on line { stroke: var(--req); stroke-width: 4; }
+.rs-wire.down line { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 6 5; }
+.rs-wire.off line { stroke: #e3e8ec; }
+.rs-db .ttl { font-size: 13px; }
+.rs-db .t { font-size: 11.5px; }
+.db.active .cyl { stroke: #B26A00; stroke-width: 3; fill: #FFF1D0; }
+.db.dim .cyl { stroke: #c9d3d9; } .db.dim .ttl, .db.dim .t { fill: #9aa5ad; }
+.mw-mark.amber circle { fill: #B26A00; } .mw-mark.dim circle { fill: #9aa5ad; }
+/* shard colors: each is also written out in text, never color alone */
+.s0 { --sc: #1C7293; } .s1 { --sc: #6A4C93; } .s2 { --sc: #B26A00; } .s3 { --sc: #2E7D32; }
+.chip rect { fill: #fff; stroke: var(--sc, #9aa5ad); stroke-width: 2.5; }
+.chip .band { fill: var(--sc, #9aa5ad); stroke: none; }
+.chip text { font-size: 13px; } .chip .lbl { font-weight: 700; } .chip .sh { fill: #fff; font: 700 11.5px ui-monospace, Menlo, Consolas, monospace; }
+.chip.moved rect:first-child { stroke-width: 4; stroke-dasharray: 5 3; }
+.chip.moved .mv { fill: var(--bad); font-weight: 700; }
+.chip.kept .mv { fill: var(--muted); }
+.ring-base { fill: none; stroke: #d6dce1; stroke-width: 10; }
+.ring-arc { fill: none; stroke: var(--sc); stroke-width: 10; stroke-linecap: butt; }
+.rpt path { fill: var(--sc); stroke: #fff; stroke-width: 2; }
+.rpt text { font: 700 12px ui-monospace, Menlo, Consolas, monospace; fill: var(--sc); }
+.gdot circle { fill: #fff; stroke: var(--sc); stroke-width: 3; }
+.gdot text { font-size: 11px; font-weight: 700; fill: #1a1a1a; }
+.gdot.moved circle { fill: #FDECEC; stroke-width: 4; }
+.gauge .track { fill: #e3e8ec; } .gauge .bar { fill: var(--teal); }
+.gauge text { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gauge.late .bar { fill: var(--bad); } .gauge.late text { fill: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <p class="kicker">CS 4500 · Module 12 · Distributed Systems Patterns II · Animation</p>
+  <h1>The work queue: StudyHall’s group exports, queued in Redis</h1>
+  <p class="sub">A member asks StudyHall for an export of a group’s messages. The view puts a job on a queue in Redis and answers 202 Accepted at once. Worker processes pull jobs from the queue and write the files. In A, the queue holds jobs while no worker is running. In B, three workers finish 24 jobs three times as fast as one. In C, a job that fails every time is retried forever, until a dead-letter queue takes it out of the way. Every response and log line shown is real: gunicorn, Django 6.1, Redis 6.2, and PostgreSQL 16.</p>
+</header>
+<main class="anim">
+  <svg class="stage" viewBox="0 0 1000 680" role="img" aria-label="Animated diagram: Ana's browser and the StudyHall instance on the left, the Redis queue (and in scenario C a dead-letter queue) in the middle, up to three worker processes to its right, and the export files they write on the far right. A blue marker carries a request from the browser to StudyHall and the queue; a green or red marker carries the response back; an amber marker carries a job from the queue to a worker. Below: the responses, the code, and the workers' real logs. The caption below describes each step."></svg>
+</main>
+<script>
+"use strict";
+/* CS 4500 step-through animation engine.
+   A page calls Anim.start({scenes}). Each scene: {name, intro, init, steps, setup?}.
+   A step is {cap, beats}; a beat is {dur, set: {elementId: {prop: value, ...}}}.
+   Numeric props tween (x, y, s, o, len, w, n); the rest are set at the beat's start
+   (text, title, cls, fmt). Per element, _dur/_delay/_ease override the beat's timing. */
+const Anim = (() => {
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const REDUCE = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const NUMERIC = ["x", "y", "s", "o", "len", "w", "n"];
+  const els = new Map();
+  let state = {};
+  let scenes = [], scene = null, sceneIdx = 0;
+  let cur = 0, animating = null, token = 0, playing = false, speed = 1;
+  let svg, dyn, ui = {};
+
+  // ---------- helpers for pages ----------
+  const b = (dur, set) => ({ dur, set });
+  const show = (...ids) => Object.fromEntries(ids.map((id) => [id, { o: 1 }]));
+  function node(tag, attrs, parent, text) {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    (parent || dyn).appendChild(e);
+    return e;
+  }
+
+  // ---------- element registry ----------
+  function linesOf(t) {
+    const spans = t.querySelectorAll("tspan");
+    return spans.length ? [...spans].map((s) => s.textContent).join("\n") : t.textContent;
+  }
+  function register(el) {
+    const d = el.dataset;
+    const base = {
+      x: +(d.x || 0), y: +(d.y || 0), s: 1, o: d.o !== undefined ? +d.o : 0,
+      len: d.len !== undefined ? +d.len : 1, w: +(d.w || 0), n: +(d.n || 0), cls: "",
+    };
+    const t = el.querySelector(".t") || (el.tagName === "text" ? el : null);
+    if (t) base.text = linesOf(t);
+    const ttl = el.querySelector(".ttl");
+    if (ttl) base.title = ttl.textContent;
+    const num = el.querySelector(".num");
+    if (num) { base.fmt = num.dataset.fmt || "{n}"; base.dec = +(num.dataset.dec || 0); }
+    if (el.tagName === "line") {
+      el._full = ["x1", "y1", "x2", "y2"].map((a) => +el.getAttribute(a));
+    }
+    el._baseClass = el.getAttribute("class") || "";
+    els.set(el.id, { el, base });
+  }
+  function setText(t, str) {
+    while (t.firstChild) t.removeChild(t.firstChild);
+    const x = t.getAttribute("x") || 0;
+    String(str).split("\n").forEach((line, i) => {
+      const s = document.createElementNS(SVGNS, "tspan");
+      s.setAttribute("x", x);
+      if (i) s.setAttribute("dy", t.dataset.lh || "1.35em");
+      // A line may start with a style tag such as {add} or {fail}; it becomes the tspan's class (ln-add, ln-fail).
+      const m = /^\{([a-z]+)\}/.exec(line);
+      if (m) { s.setAttribute("class", "ln-" + m[1]); line = line.slice(m[0].length); }
+      s.textContent = line === "" ? " " : line;
+      t.appendChild(s);
+    });
+  }
+  function render(id) {
+    const rec = els.get(id), p = state[id];
+    if (!rec || !p) return;
+    const el = rec.el;
+    if (el.tagName === "line") {
+      const [x1, y1, x2, y2] = el._full;
+      el.setAttribute("x2", x1 + (x2 - x1) * p.len);
+      el.setAttribute("y2", y1 + (y2 - y1) * p.len);
+    } else {
+      el.setAttribute("transform", `translate(${p.x} ${p.y})` + (p.s !== 1 ? ` scale(${p.s})` : ""));
+    }
+    el.style.opacity = Math.max(0, Math.min(1, p.o));
+    el.style.visibility = p.o <= 0.001 ? "hidden" : "visible";
+    el.setAttribute("class", (rec.el._baseClass + " " + (p.cls || "")).trim());
+    if (p.text !== undefined && el._shown !== p.text) {
+      const t = el.querySelector(".t") || (el.tagName === "text" ? el : null);
+      if (t) setText(t, p.text);
+      el._shown = p.text;
+    }
+    if (p.title !== undefined) {
+      const ttl = el.querySelector(".ttl");
+      if (ttl && ttl.textContent !== p.title) ttl.textContent = p.title;
+    }
+    const num = el.querySelector(".num");
+    if (num) num.textContent = p.fmt.replace("{n}", p.n.toFixed(p.dec));
+    const bar = el.querySelector(".bar");
+    if (bar) bar.setAttribute("width", Math.max(0, p.w));
+  }
+  function renderAll() { for (const id of els.keys()) render(id); }
+  function ensure(id) {
+    if (!els.has(id)) throw new Error("Animation: no element with id " + id);
+  }
+  function applyFinal(set) {
+    for (const id in set) {
+      ensure(id);
+      for (const k in set[id]) if (k[0] !== "_") state[id][k] = set[id][k];
+    }
+  }
+  function reset() {
+    state = {};
+    for (const [id, { base }] of els) state[id] = { ...base };
+    applyFinal(scene.init || {});
+  }
+
+  // ---------- tweening ----------
+  const ease = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
+  function runBeat(beat, tok) {
+    const set = beat.set || {};
+    const tracks = [];
+    let total = REDUCE ? 0 : (beat.dur || 0) / speed;
+    for (const id in set) {
+      ensure(id);
+      const p = set[id];
+      const dur = REDUCE ? 0 : (p._dur !== undefined ? p._dur : beat.dur || 0) / speed;
+      const delay = REDUCE ? 0 : (p._delay || 0) / speed;
+      const lin = (p._ease || beat.ease) === "linear";
+      const tr = { id, dur, delay, lin, from: {}, to: {}, started: false, discrete: {} };
+      for (const k in p) {
+        if (k[0] === "_") continue;
+        if (NUMERIC.includes(k)) { tr.to[k] = p[k]; } else { tr.discrete[k] = p[k]; }
+      }
+      total = Math.max(total, delay + dur);
+      tracks.push(tr);
+    }
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      const frame = (now) => {
+        if (tok !== token) return resolve(false);
+        const t = now - t0;
+        for (const tr of tracks) {
+          if (t < tr.delay) continue;
+          if (!tr.started) {
+            tr.started = true;
+            Object.assign(state[tr.id], tr.discrete);
+            for (const k in tr.to) tr.from[k] = state[tr.id][k];
+          }
+          let u = tr.dur <= 0 ? 1 : Math.min(1, (t - tr.delay) / tr.dur);
+          u = tr.lin ? u : ease(u);
+          for (const k in tr.to) state[tr.id][k] = tr.from[k] + (tr.to[k] - tr.from[k]) * u;
+          render(tr.id);
+        }
+        if (t < total) requestAnimationFrame(frame); else resolve(true);
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
+  // ---------- navigation ----------
+  function caption(text) { ui.caption.textContent = text; }
+  function updateUI() {
+    const n = scene.steps.length;
+    const shown = animating !== null ? animating + 1 : cur;
+    ui.stepnum.textContent = `Step ${shown} of ${n}`;
+    ui.back.disabled = shown === 0;
+    ui.next.disabled = cur >= n && animating === null;
+    ui.play.textContent = playing ? "❚❚ Pause" : "▶ Play all";
+    ui.play.setAttribute("aria-pressed", playing ? "true" : "false");
+  }
+  function goTo(k) {
+    token++;
+    animating = null;
+    k = Math.max(0, Math.min(scene.steps.length, k));
+    reset();
+    for (let i = 0; i < k; i++) for (const beat of scene.steps[i].beats) applyFinal(beat.set || {});
+    renderAll();
+    cur = k;
+    caption(k === 0 ? scene.intro : scene.steps[k - 1].cap);
+    updateUI();
+  }
+  async function next() {
+    if (animating !== null) { goTo(animating + 1); return true; }
+    if (cur >= scene.steps.length) return false;
+    const k = cur, tok = ++token;
+    animating = k;
+    caption(scene.steps[k].cap);
+    updateUI();
+    for (const beat of scene.steps[k].beats) {
+      if (!(await runBeat(beat, tok))) return false;
+    }
+    if (tok !== token) return false;
+    animating = null;
+    cur = k + 1;
+    updateUI();
+    return true;
+  }
+  function back() {
+    stop();
+    goTo(animating !== null ? animating : cur - 1);
+  }
+  function stop() { playing = false; if (scene) updateUI(); }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function play() {
+    if (playing) { stop(); return; }
+    if (cur >= scene.steps.length) goTo(0);
+    playing = true;
+    updateUI();
+    while (playing && cur < scene.steps.length) {
+      const before = sceneIdx;
+      const ok = await next();
+      if (!ok || !playing || before !== sceneIdx) break;
+      const cap = scene.steps[cur - 1].cap;
+      const read = REDUCE ? 4000 : 1800 + cap.length * 38;
+      const t0 = performance.now();
+      while (playing && performance.now() - t0 < read / speed && cur < scene.steps.length) await sleep(100);
+    }
+    playing = false;
+    updateUI();
+  }
+  function setScene(i) {
+    stop();
+    token++;
+    sceneIdx = i;
+    scene = scenes[i];
+    for (const e of dyn.querySelectorAll("[data-a]")) els.delete(e.id);
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    if (scene.setup) scene.setup();
+    for (const e of dyn.querySelectorAll("[data-a]")) register(e);
+    ui.tabs.querySelectorAll("button").forEach((btn, j) => {
+      btn.setAttribute("aria-selected", j === i ? "true" : "false");
+      btn.tabIndex = j === i ? 0 : -1;
+    });
+    goTo(0);
+  }
+
+  // ---------- page chrome ----------
+  function buildUI(root) {
+    const html = `
+      <div class="tabs" role="tablist" aria-label="Scenarios"></div>
+      <div class="controls">
+        <button type="button" data-act="restart" title="Restart (Home)">⏮ Restart</button>
+        <button type="button" data-act="back" title="Back (←)">◀ Back</button>
+        <button type="button" data-act="next" class="primary" title="Next (→ or Space)">Next ▶</button>
+        <button type="button" data-act="play" title="Play all (P)" aria-pressed="false">▶ Play all</button>
+        <label>Speed <select data-act="speed">
+          <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+          <option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+        <span class="stepnum" aria-live="off"></span>
+      </div>`;
+    root.insertAdjacentHTML("afterbegin", html);
+    root.insertAdjacentHTML("beforeend",
+      `<p class="caption" role="status" aria-live="polite"></p>
+       <p class="keys">Keyboard: <kbd>→</kbd> or <kbd>Space</kbd> next, <kbd>←</kbd> back, <kbd>Home</kbd> restart, <kbd>P</kbd> play/pause.</p>
+       <details class="transcript"><summary>Text version (every step of every scenario)</summary><div></div></details>`);
+    ui.tabs = root.querySelector(".tabs");
+    ui.caption = root.querySelector(".caption");
+    ui.stepnum = root.querySelector(".stepnum");
+    ui.back = root.querySelector('[data-act="back"]');
+    ui.next = root.querySelector('[data-act="next"]');
+    ui.play = root.querySelector('[data-act="play"]');
+    root.querySelector('[data-act="restart"]').onclick = () => { stop(); goTo(0); };
+    ui.back.onclick = back;
+    ui.next.onclick = () => { stop(); next(); };
+    ui.play.onclick = play;
+    root.querySelector('[data-act="speed"]').onchange = (e) => { speed = +e.target.value; };
+    scenes.forEach((sc, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.textContent = sc.name;
+      btn.onclick = () => setScene(i);
+      ui.tabs.appendChild(btn);
+    });
+    if (scenes.length < 2) ui.tabs.hidden = true;
+    const tr = root.querySelector(".transcript div");
+    for (const sc of scenes) {
+      if (scenes.length > 1) { const h = document.createElement("h3"); h.textContent = sc.name; tr.appendChild(h); }
+      const p = document.createElement("p"); p.textContent = sc.intro; tr.appendChild(p);
+      const ol = document.createElement("ol");
+      for (const st of sc.steps) { const li = document.createElement("li"); li.textContent = st.cap; ol.appendChild(li); }
+      tr.appendChild(ol);
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.target.closest && e.target.closest("select, input, textarea, summary")) return;
+      if (e.key === "ArrowRight" || (e.key === " " && !e.target.closest("button"))) { e.preventDefault(); stop(); next(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
+      else if (e.key === "Home") { e.preventDefault(); stop(); goTo(0); }
+      else if (e.key === "p" || e.key === "P") { play(); }
+      else if (e.target.getAttribute && e.target.getAttribute("role") === "tab" && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const j = (sceneIdx + (e.key === "ArrowDown" ? 1 : scenes.length - 1)) % scenes.length;
+        setScene(j); ui.tabs.children[j].focus();
+      }
+    });
+  }
+
+  function start(opts) {
+    scenes = opts.scenes;
+    svg = document.querySelector("svg.stage");
+    if (opts.stage === "packet") svg.insertAdjacentHTML("afterbegin", packetStage());
+    if (opts.stage === "tdd") svg.insertAdjacentHTML("afterbegin", tddStage(!!opts.outer));
+    if (opts.stage === "mw") svg.insertAdjacentHTML("afterbegin", mwStage());
+    dyn = svg.querySelector("#dyn") || node("g", { id: "dyn" }, svg);
+    for (const e of svg.querySelectorAll("[data-a]")) register(e);
+    buildUI(document.querySelector(".anim"));
+    const want = new URLSearchParams(location.search).get("scene");
+    const idx = scenes.findIndex((s) => s.key === want);
+    setScene(idx >= 0 ? idx : 0);
+    const step = parseInt(new URLSearchParams(location.search).get("step"), 10);
+    if (step > 0) goTo(step);
+  }
+
+  // ---------- the standard client / network / server stage ----------
+  // Lanes: requests travel at y=137 (x from L to R), responses at y=203 (x from R to L).
+  const L = 228, R = 562, MID = 395, REQY = 137, RESPY = 203;
+  function packetStage() {
+    let s = `
+    <defs>
+      <marker id="ah-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1C7293"/></marker>
+      <marker id="ah-resp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2E7D32"/></marker>
+    </defs>
+    <g id="clock" data-a class="clock"><text class="num" x="500" y="56" text-anchor="middle" data-fmt="elapsed: {n} ms"></text></g>
+    <g id="net" data-a>
+      <line x1="220" y1="195" x2="780" y2="195" class="wire"/>
+      <circle cx="330" cy="195" r="7" class="router"/><circle cx="500" cy="195" r="7" class="router"/><circle cx="670" cy="195" r="7" class="router"/>
+      <text class="t netlabel" x="500" y="110" text-anchor="middle">the network: Wi‑Fi, ISP, routers, proxies</text>
+    </g>
+    <g id="client" data-a>
+      <rect class="node" x="30" y="120" width="190" height="150" rx="12"/>
+      <text class="nodettl" x="125" y="150" text-anchor="middle">Client</text>
+      <text class="t nodesub" x="125" y="172" text-anchor="middle">browser or app</text>
+    </g>
+    <g id="cstat" data-a><text class="t stat" x="125" y="207" text-anchor="middle"></text></g>
+    <g id="server" data-a>
+      <rect class="node" x="780" y="120" width="190" height="150" rx="12"/>
+      <text class="nodettl" x="875" y="150" text-anchor="middle">Server</text>
+      <text class="t nodesub" x="875" y="172" text-anchor="middle">Django app</text>
+    </g>
+    <g id="sstat" data-a><text class="t stat" x="875" y="207" text-anchor="middle"></text></g>
+    <g id="timer" data-a class="timer">
+      <text class="num" x="30" y="300" data-fmt="waiting: {n} s" data-dec="1"></text>
+      <rect class="track" x="30" y="308" width="190" height="10" rx="5"/>
+      <rect class="bar" x="30" y="308" width="0" height="10" rx="5"/>
+      <line class="tick" x1="220" y1="302" x2="220" y2="324"/>
+      <text class="ticklbl" x="220" y="338" text-anchor="end">timeout</text>
+    </g>
+    <g id="cbub" data-a class="bubble">
+      <path d="M30 352 H62 L72 340 L82 352 H240 a10 10 0 0 1 10 10 V420 a10 10 0 0 1 -10 10 H30 a10 10 0 0 1 -10 -10 V362 a10 10 0 0 1 10 -10z"/>
+      <text class="t" x="32" y="374"></text>
+    </g>
+    <g id="db" data-a class="db">
+      <path class="cyl" d="M790 300 a85 12 0 0 0 170 0 a85 12 0 0 0 -170 0 V412 a85 12 0 0 0 170 0 V300"/>
+      <text class="ttl" x="875" y="334" text-anchor="middle">orders table</text>
+      <text class="t mono" x="800" y="358">(no orders)</text>
+    </g>
+    <g id="panel" data-a class="panel">
+      <rect x="265" y="290" width="500" height="222" rx="8"/>
+      <text class="ttl" x="280" y="313"></text>
+      <text class="t mono" x="280" y="340" data-lh="1.4em"></text>
+    </g>
+    <g id="note" data-a class="note">
+      <rect x="265" y="290" width="500" height="222" rx="8"/>
+      <text class="ttl" x="280" y="316"></text>
+      <text class="t" x="280" y="346" data-lh="1.5em"></text>
+    </g>`;
+    for (let i = 1; i <= 6; i++) {
+      s += `<g id="p${i}" data-a class="pkt"><rect width="210" height="52" rx="8"/><text class="t" x="11" y="21"></text></g>`;
+    }
+    for (let i = 1; i <= 2; i++) {
+      s += `<g id="x${i}" data-a class="xmark"><circle r="19"/><path d="M-8 -8L8 8M8 -8L-8 8"/><text y="38" text-anchor="middle">lost</text></g>`;
+    }
+    return s;
+  }
+
+
+  // ---------- the TDD stage: test list, cycle, commits | test file, code file, terminal ----------
+  // Ids: outer (only with opts.outer), cycle, cycR, cycG, cycF, list, commits, tpane, cpane, term.
+  function tddStage(outer) {
+    const top = outer ? 88 : 10;
+    let s = "";
+    if (outer) {
+      s += `<g id="outer" data-a data-o="1" class="tdd-outer"><rect x="10" y="10" width="200" height="70" rx="8"/>
+        <text class="ttl" x="22" y="30">OUTER LOOP · HTTP test</text><text class="t" x="22" y="52" data-lh="1.3em"></text></g>`;
+    }
+    s += `<g id="cycle" data-a data-o="1" class="tdd-box"><rect x="10" y="${top}" width="200" height="160" rx="8"/>
+      <text class="ttl" x="22" y="${top + 20}">${outer ? "INNER LOOP · unit tests" : "THE CYCLE"}</text>
+      <path class="tdd-loop" d="M184 ${top + 136} C204 ${top + 136} 204 ${top + 48} 184 ${top + 48}" marker-end="url(#tdd-ah)"/></g>
+      <defs><marker id="tdd-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a939b"/></marker></defs>`;
+    [["cycR", "red", "RED: a failing test"], ["cycG", "green", "GREEN: just enough code"], ["cycF", "refactor", "REFACTOR: clean up"]].forEach(([id, c, label], i) => {
+      const y = top + 32 + i * 42;
+      s += `<g id="${id}" data-a data-o="1" class="tdd-pill ${c}"><rect x="22" y="${y}" width="160" height="32" rx="16"/>
+        <text x="102" y="${y + 21}" text-anchor="middle">${label}</text></g>`;
+    });
+    const ly = top + 168, lh = 440 - ly;
+    s += `<g id="list" data-a data-o="1" class="tdd-box tdd-list"><rect x="10" y="${ly}" width="200" height="${lh}" rx="8"/>
+        <text class="ttl" x="22" y="${ly + 20}">TEST LIST</text><text class="t" x="22" y="${ly + 42}" data-lh="1.45em"></text></g>
+      <g id="commits" data-a data-o="1" class="tdd-box tdd-commits"><rect x="10" y="448" width="200" height="184" rx="8"/>
+        <text class="ttl" x="22" y="468">COMMITS (git log)</text><text class="t" x="22" y="488" data-lh="1.32em"></text></g>
+      <g id="tpane" data-a data-o="1" class="tdd-pane"><rect x="220" y="10" width="770" height="252" rx="8"/>
+        <rect class="tbar" x="220" y="10" width="770" height="24" rx="8"/><text class="ttl" x="234" y="27"></text>
+        <text class="t" x="234" y="54" data-lh="1.3em"></text></g>
+      <g id="cpane" data-a data-o="1" class="tdd-pane"><rect x="220" y="270" width="770" height="262" rx="8"/>
+        <rect class="tbar" x="220" y="270" width="770" height="24" rx="8"/><text class="ttl" x="234" y="287"></text>
+        <text class="t" x="234" y="314" data-lh="1.3em"></text></g>
+      <g id="term" data-a data-o="1" class="tdd-term"><rect x="220" y="540" width="770" height="92" rx="8"/>
+        <text class="t" x="234" y="560" data-lh="1.3em"></text></g>`;
+    return s;
+  }
+
+  // ---------- the middleware stage: a Django MIDDLEWARE stack, top to bottom ----------
+  // Static ids: client, pv (process_view hooks), view, req, resp (left cards), cfg (dark), info (right card),
+  // code (dark, bottom). Per scene, mwLayers(names) gives layer boxes L0..Ln-1 and the markers dn (request, left
+  // lane) and up (response, right lane); insert it into the scene's dynamic layer in setup().
+  const MW = { dnx: 281, upx: 659, top: 31, y: (i) => 66 + i * 54 + 22, pv: 360, view: 416 };
+  function mwBox(id, y, ttl, extra = "") {
+    return `<g id="${id}" data-a data-o="1" class="mw-box ${extra}"><rect class="frame" x="298" y="${y}" width="344" height="44" rx="8"/>
+      <text class="ttl" x="310" y="${y + 18}">${ttl}</text><text class="t" x="310" y="${y + 36}"></text></g>`;
+  }
+  function mwStage() {
+    return `
+    <line class="mw-lane" x1="${MW.dnx}" y1="${MW.top}" x2="${MW.dnx}" y2="${MW.view}"/>
+    <line class="mw-lane" x1="${MW.upx}" y1="${MW.top}" x2="${MW.upx}" y2="${MW.view}"/>
+    <text class="mw-lanelbl" x="${MW.dnx}" y="448" text-anchor="middle">request ↓</text>
+    <text class="mw-lanelbl" x="${MW.upx}" y="448" text-anchor="middle">response ↑</text>
+    ${mwBox("client", 8, "Ana’s browser", "client")}
+    ${mwBox("pv", 338, "URL resolver, then process_view hooks", "hook")}
+    ${mwBox("view", 394, "view: join_group", "viewbox")}
+    <g id="req" data-a data-o="1" class="mw-card"><rect x="8" y="8" width="254" height="214" rx="8"/>
+      <text class="ttl" x="20" y="28">THE REQUEST</text><text class="t" x="20" y="50" data-lh="1.32em"></text></g>
+    <g id="resp" data-a data-o="1" class="mw-card"><rect x="8" y="230" width="254" height="208" rx="8"/>
+      <text class="ttl" x="20" y="250">THE RESPONSE</text><text class="t" x="20" y="272" data-lh="1.32em"></text></g>
+    <g id="cfg" data-a data-o="1" class="mw-dark"><rect x="676" y="8" width="316" height="214" rx="8"/>
+      <text class="ttl" x="690" y="28">settings.py</text><text class="t" x="690" y="52" data-lh="1.32em"></text></g>
+    <g id="info" data-a data-o="1" class="mw-card"><rect x="676" y="230" width="316" height="208" rx="8"/>
+      <text class="ttl" x="688" y="250"></text><text class="t prose" x="688" y="272" data-lh="1.35em"></text></g>
+    <g id="code" data-a data-o="1" class="mw-dark"><rect x="8" y="458" width="984" height="216" rx="8"/>
+      <text class="ttl" x="22" y="478"></text><text class="t" x="22" y="500" data-lh="1.3em"></text></g>`;
+  }
+  function mwLayers(names) {
+    let s = names.map(([name, extra], i) => mwBox("L" + i, 66 + i * 54, name, extra || "")).join("");
+    s += `<g id="dn" data-a class="mw-mark"><circle r="11"/><text y="5" text-anchor="middle">↓</text></g>
+      <g id="up" data-a class="mw-mark up"><circle r="11"/><text y="5" text-anchor="middle">↑</text></g>`;
+    return s;
+  }
+
+  // ---------- building blocks for pages that draw their own stage (Module 11) ----------
+  // panel(kind, id, x, y, w, h, title, opts): kind "box" (teal node; cls active/good/bad/skip/done),
+  // "card" (white; opts.prose for proportional text), or "dark" (code or a log). Text goes in .t.
+  function panel(kind, id, x, y, w, h, ttl, o = {}) {
+    const cls = { box: "mw-box", card: "mw-card", dark: "mw-dark" }[kind] + (o.cls ? " " + o.cls : "");
+    const ty = y + (o.ttlY || 18), tx = x + (o.pad || 12);
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="${cls}">
+      <rect${kind === "box" ? ' class="frame"' : ""} x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>
+      <text class="ttl" x="${tx}" y="${ty}">${ttl}</text>
+      <text class="t${o.prose ? " prose" : ""}" x="${tx}" y="${ty + (o.gap || 19)}" data-lh="${o.lh || "1.32em"}"></text></g>`;
+  }
+  // A database drawn as a cylinder; title above the rows.
+  function cyl(id, x, y, w, h, ttl, o = {}) {
+    const rx = w / 2, ry = 10;
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="db rs-db${o.cls ? " " + o.cls : ""}">
+      <path class="cyl" d="M${x} ${y + ry} a${rx} ${ry} 0 0 0 ${w} 0 a${rx} ${ry} 0 0 0 ${-w} 0 V${y + h - ry} a${rx} ${ry} 0 0 0 ${w} 0 V${y + ry}"/>
+      <text class="ttl" x="${x + rx}" y="${y + ry + 22}" text-anchor="middle">${ttl}</text>
+      <text class="t mono" x="${x + 12}" y="${y + ry + 42}" data-lh="1.3em"></text></g>`;
+  }
+  // A marker that moves (a request, a response); place it with {x, y, o}.
+  const mark = (id, label, cls = "") =>
+    `<g id="${id}" data-a class="mw-mark ${cls}"><circle r="11"/><text y="5" text-anchor="middle">${label}</text></g>`;
+  // A connection whose state is a class: on (in use), down (dashed red), off (faded).
+  const wire = (id, x1, y1, x2, y2) =>
+    `<g id="${id}" data-a data-o="1" class="rs-wire"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/></g>`;
+
+  return { start, b, show, node, packetStage, L, R, MID, REQY, RESPY, MW, mwLayers, panel, cyl, mark, wire };
+})();
+</script>
+<script>
+const { b, panel, mark, wire } = Anim;
+const merge = (...sets) => { const o = {}; for (const s of sets) for (const k in s) o[k] = { ...(o[k] || {}), ...s[k] }; return o; };
+
+// ---------- the stage ----------
+const WY = { 1: 14, 2: 92, 3: 170 };
+const STAGE = panel("box", "ana", 8, 34, 200, 64, "Ana’s browser") +
+  wire("wa", 108, 98, 108, 140) + wire("wq", 208, 180, 250, 110) +
+  wire("w1", 580, 100, 620, WY[1] + 33) + wire("w2", 580, 100, 620, WY[2] + 33) + wire("w3", 580, 100, 620, WY[3] + 33) +
+  panel("box", "web", 8, 140, 200, 92, "web1 · gunicorn") +
+  panel("box", "queue", 250, 40, 330, 120, "Redis list: exports:queue") +
+  panel("box", "dead", 250, 174, 330, 64, "Redis list: exports:dead") +
+  panel("box", "k1", 620, WY[1], 220, 66, "worker w1") + panel("box", "k2", 620, WY[2], 220, 66, "worker w2") +
+  panel("box", "k3", 620, WY[3], 220, 66, "worker w3") +
+  panel("card", "files", 856, 14, 136, 222, "FILES WRITTEN") +
+  panel("card", "seen", 8, 252, 560, 196, "WHAT THE BROWSER GOT (real responses)") +
+  panel("dark", "code", 580, 252, 412, 196, "") + panel("dark", "log", 8, 460, 984, 212, "") +
+  mark("q", "→") + mark("r", "←", "up") + mark("j", "J", "amber");
+const setup = () => document.querySelector("#dyn").insertAdjacentHTML("beforeend", STAGE);
+const P = ([x, y]) => ({ x, y });
+const ANA = [108, 98], WEB = [108, 140], QIN = [250, 110], QOUT = [580, 100], KIN = (i) => [620, WY[i] + 33];
+// Ana -> web1 -> Redis, and the answer back
+function post(atQueue = {}, done = {}, opts = {}) {
+  const t = opts.fast ? 160 : 280, bad = opts.bad, toQ = !opts.noQueue;
+  return [
+    b(0, { q: { ...P(ANA), o: 1 }, ana: { cls: "active" }, wa: { cls: "on" } }),
+    b(t, { q: P(WEB), web: { cls: "active" } }),
+    ...(toQ ? [b(t, merge({ q: P(QIN), wq: { cls: "on" } })),
+               b(0, merge({ q: { o: 0 }, queue: { cls: "active" }, r: { ...P(QIN), o: 1, cls: bad ? "up bad" : "up" } }, atQueue)),
+               b(t, { r: P(WEB) })]
+            : [b(0, merge({ q: { o: 0 }, r: { ...P(WEB), o: 1, cls: "up" } }, atQueue))]),
+    b(t, { r: P(ANA) }),
+    b(0, merge({ r: { o: 0 }, ana: { cls: bad ? "bad" : "good" }, wa: { cls: "" }, wq: { cls: "" }, web: { cls: "" }, queue: { cls: "" } }, done)),
+  ];
+}
+// worker i takes a job from the queue
+const take = (i, atWorker = {}, t = 260) => [
+  b(0, { j: { ...P(QOUT), o: 1 }, ["w" + i]: { cls: "on" }, queue: { cls: "active" } }),
+  b(t, { j: P(KIN(i)) }),
+  b(0, merge({ j: { o: 0 }, ["w" + i]: { cls: "" }, queue: { cls: "" }, ["k" + i]: { cls: "active" } }, atWorker)),
+];
+const lines = (arr, n, fresh = 1, win = 10) => arr.slice(0, n)
+  .map((l, i) => (i >= n - fresh && !l.startsWith("{") ? "{now}" : "") + l).slice(-win).join("\n");
+const seen = (arr, n, fresh = 1, cls = "") => ({ seen: { text: lines(arr, n, fresh, 9), cls } });
+const wlog = (arr, n, fresh = 1, cls = "") => ({ log: { title: LOGT, text: lines(arr, n, fresh), cls } });
+const LOGT = "THE WORKERS’ LOGS (real output, merged in time order)";
+const Q = (...ids) => ({ queue: { text: ids.length ? "head -> " + ids.join("  ") : "(empty)" } });
+
+const VIEW = `# studyhall/views.py
+def export_request(request, group_id):
+    fmt = request.POST.get("format", "csv")
+    job = exports.enqueue(group_id, fmt)
+    resp = JsonResponse({"job": job,
+        "status": "queued"}, status=202)
+    resp["Location"] = f"/exports/{job}"
+    return resp
+# enqueue() records the job and RPUSHes its
+# id, together, in one Redis MULTI/EXEC.`;
+const WORKER = `# manage.py export_worker --name w1
+while not stopping:
+    work_once(name, max_attempts)
+
+# work_once(): BLPOP the next job id from
+# exports:queue (waiting up to 1 s), render
+# the file (0.5 s here), mark the job done.
+
+# Nobody hands a worker work. Each worker
+# asks for the next job when it's free.`;
+const RETRY = `# studyhall/exports.py, work_once (simplified)
+try:
+    path, n = render(job)
+except Exception as e:
+    if max_attempts is not None \\
+            and attempt >= max_attempts:
+        RPUSH exports:dead id    # status "dead"
+    else:
+        RPUSH exports:queue id   # status "retrying"`;
+
+// ---------- A: decoupled ----------
+const SEEN_A = [
+  "ana POST /login/           -> 200 {'user': 'ana'}",
+  "ana POST /groups/7/export/ -> 202 {'job': 1, 'status': 'queued'}",
+  "ana POST /groups/8/export/ -> 202 {'job': 2, 'status': 'queued'}",
+  "ana POST /groups/9/export/ -> 202 {'job': 3, 'status': 'queued'}",
+  "{dim}    (29 ms, 4 ms, 3 ms; Location: /exports/1, 2, 3)",
+  "ana GET /exports/1         -> 200 {'job': 1, 'status': 'queued'}",
+  "{dim}# 2 s later the queue still holds 1, 2, 3. Start w1:",
+  "ana GET /exports/1         -> 200 {'job': 1, 'status': 'done', 'worker': 'w1'}",
+];
+const LOG_A = [
+  "17:13:11.184 w1 ready (pid 65207)",
+  "17:13:11.188 w1 took job 1 (group 7, csv, attempt 1)",
+  "17:13:11.696 w1 finished job 1: 47 messages -> group7-1.csv (0.51 s)",
+  "17:13:11.697 w1 took job 2 (group 8, csv, attempt 1)",
+  "17:13:12.204 w1 finished job 2: 48 messages -> group8-2.csv (0.51 s)",
+  "17:13:12.205 w1 took job 3 (group 9, csv, attempt 1)",
+  "17:13:12.711 w1 finished job 3: 49 messages -> group9-3.csv (0.51 s)",
+];
+const sceneA = {
+  key: "decouple",
+  name: "A. The producer doesn’t wait",
+  intro: "Scenario A: StudyHall and Redis are running, but no worker is.",
+  setup,
+  init: { ana: { text: "" }, web: { text: "POST /groups/<g>/export/\n-> queue a job, answer 202" }, ...Q(), dead: { o: 0 },
+          k1: { cls: "skip", text: "not running" }, k2: { cls: "skip", text: "not running" }, k3: { cls: "skip", text: "not running" },
+          w1: { cls: "off" }, w2: { cls: "off" }, w3: { cls: "off" }, files: { text: "" },
+          seen: { text: "(no requests yet)" }, code: { title: "THE PRODUCER", text: VIEW }, log: { title: LOGT, text: "" } },
+  steps: [
+    { cap: "Ana signs in. No worker process is running, and StudyHall doesn't need one to be.",
+      beats: post({}, merge({ ana: { text: "signed in" } }, seen(SEEN_A, 1)), { noQueue: true }) },
+    { cap: "Ana asks for exports of groups 7, 8 and 9. Each time, the view puts a job on the Redis list and answers 202 Accepted, with a Location where she can check on it. The answers take milliseconds, because the view doesn't do the work.",
+      beats: [...post(Q(1), seen(SEEN_A, 2), { fast: true }), ...post(Q(1, 2), seen(SEEN_A, 3), { fast: true }),
+              ...post(Q(1, 2, 3), merge({ ana: { text: "3 exports requested" } }, seen(SEEN_A, 5, 2)), { fast: true })] },
+    { cap: "Ana checks on job 1: queued. Two seconds later the queue still holds all three jobs. Nothing is lost while no worker is running: the work waits in Redis until a worker exists to take it.",
+      beats: post({}, merge({ ana: { text: "job 1: queued" } }, seen(SEEN_A, 7, 2)), { noQueue: true }) },
+    { cap: "Start one worker. It takes the job at the head of the queue, renders the file in about half a second, and takes the next, until the queue is empty.",
+      beats: [b(300, merge({ k1: { cls: "", text: "ready" }, w1: { cls: "" } }, wlog(LOG_A, 1))),
+              ...take(1, merge({ k1: { text: "job 1: group 7" } }, Q(2, 3), wlog(LOG_A, 2))),
+              b(450, merge({ files: { text: "group7-1.csv" } }, wlog(LOG_A, 3))),
+              ...take(1, merge({ k1: { text: "job 2: group 8" } }, Q(3), wlog(LOG_A, 4))),
+              b(450, merge({ files: { text: "group7-1.csv\ngroup8-2.csv" } }, wlog(LOG_A, 5))),
+              ...take(1, merge({ k1: { text: "job 3: group 9" } }, Q(), wlog(LOG_A, 6))),
+              b(450, merge({ files: { text: "group7-1.csv\ngroup8-2.csv\ngroup9-3.csv" }, k1: { cls: "", text: "waiting for work" } }, wlog(LOG_A, 7)))] },
+    { cap: "Ana checks job 1 again: done, by w1. The view and the worker never talked to each other; the queue is the only thing they share. That's the decoupling in slide 5: the producer's lifetime doesn't depend on the workers'.",
+      beats: post({}, merge({ ana: { text: "job 1: done" } }, seen(SEEN_A, 8, 1, "good")), { noQueue: true }) },
+  ],
+};
+
+// ---------- B: scale ----------
+const SEEN_B = [
+  "{dim}# 24 export jobs queued, groups 1 to 24",
+  "1 worker:  all 24 done in 12.1 s    jobs per worker: w1 24",
+  "3 workers: all 24 done in 4.1 s     jobs per worker: w1 8, w2 8, w3 8",
+];
+const LOG_B1 = [
+  "17:13:13.204 w1 ready (pid 65213)",
+  "17:13:13.207 w1 took job 1 (group 1, csv, attempt 1)",
+  "17:13:13.716 w1 finished job 1: 41 messages -> group1-1.csv (0.51 s)",
+  "17:13:13.717 w1 took job 2 (group 2, csv, attempt 1)",
+  "17:13:14.219 w1 finished job 2: 42 messages -> group2-2.csv (0.50 s)",
+  "{dim}…",
+  "17:13:25.353 w1 finished job 24: 64 messages -> group24-24.csv (0.51 s)",
+];
+const LOG_B2 = [
+  "17:13:25.893 w1 ready (pid 65238)",
+  "17:13:25.893 w2 ready (pid 65239)",
+  "17:13:25.893 w3 ready (pid 65240)",
+  "17:13:25.896 w1 took job 2 (group 2, csv, attempt 1)",
+  "17:13:25.896 w2 took job 1 (group 1, csv, attempt 1)",
+  "17:13:25.896 w3 took job 3 (group 3, csv, attempt 1)",
+  "{dim}…",
+  "17:13:29.959 w1 finished job 22: 62 messages -> group22-22.csv (0.51 s)",
+  "17:13:29.962 w2 finished job 24: 64 messages -> group24-24.csv (0.51 s)",
+  "17:13:29.962 w3 finished job 23: 63 messages -> group23-23.csv (0.51 s)",
+];
+const qn = (n) => ({ queue: { text: n ? `${n} jobs waiting` : "(empty)" } });
+const fn = (n) => ({ files: { text: `${n} of 24` } });
+function drain(workers, ms) {   // the queue empties over ms, in four beats
+  const out = [];
+  for (const left of [18, 12, 6, 0]) {
+    const s = merge(qn(left), fn(24 - left));
+    workers.forEach((i) => { s["k" + i] = { cls: left ? "active" : "", text: left ? `busy (${(24 - left) / workers.length} done)` : `done: ${24 / workers.length} jobs` }; });
+    out.push(b(ms / 4, s));
+  }
+  return out;
+}
+const sceneB = {
+  key: "scale",
+  name: "B. More workers, more throughput",
+  intro: "Scenario B: 24 export jobs are queued at once, one per group. Each takes about 0.5 s.",
+  setup,
+  init: { ana: { o: 0.35, text: "" }, wa: { cls: "off" }, wq: { cls: "off" }, web: { o: 0.35, text: "" }, ...qn(24), dead: { o: 0 },
+          k1: { cls: "skip", text: "not running" }, k2: { cls: "skip", text: "not running" }, k3: { cls: "skip", text: "not running" },
+          w1: { cls: "off" }, w2: { cls: "off" }, w3: { cls: "off" }, files: { text: "0 of 24" },
+          seen: { title: "WHAT THE RUN MEASURED", text: lines(SEEN_B, 1, 0) }, code: { title: "A WORKER", text: WORKER }, log: { title: LOGT, text: "" } },
+  steps: [
+    { cap: "One worker takes the 24 jobs one at a time: 12.1 s from when it was ready to the last file.",
+      beats: [b(300, merge({ k1: { cls: "", text: "ready" }, w1: { cls: "" } }, wlog(LOG_B1, 1))),
+              ...take(1, wlog(LOG_B1, 3, 2)), ...drain([1], 2400),
+              b(0, merge(seen(SEEN_B, 2), wlog(LOG_B1, 7)))] },
+    { cap: "The same 24 jobs with three workers: 4.1 s, and each worker did 8. Nothing changed in StudyHall or in the queue. To go faster, start more workers.",
+      beats: [b(300, merge(qn(24), fn(0), { k1: { cls: "", text: "ready" }, k2: { cls: "", text: "ready" }, k3: { cls: "", text: "ready" },
+                                            w2: { cls: "" }, w3: { cls: "" } }, wlog(LOG_B2, 3, 3))),
+              ...take(1, {}, 200), ...take(2, {}, 200), ...take(3, wlog(LOG_B2, 6, 3), 200), ...drain([1, 2, 3], 1000),
+              b(0, merge(seen(SEEN_B, 3, 1, "good"), wlog(LOG_B2, 10, 3)))] },
+    { cap: "The workers pull, so no one has to divide the work. A worker that's free asks for the next job, and a slower worker simply takes fewer. Compare Module 11's replicated service, where the proxy pushes each request to an instance and the client waits for the answer.",
+      beats: [b(400, {})] },
+  ],
+};
+
+// ---------- C: poison ----------
+const SEEN_C = [
+  "ana POST /groups/1/export/ -> 202 {'job': 1, 'status': 'queued'}",
+  "ana POST /groups/2/export/ -> 202 {'job': 2, 'status': 'queued'}",
+  "ana POST /groups/3/export/ -> 202 {'job': 3, 'status': 'queued'}   format=xlsx",
+  "ana POST /groups/4/export/ -> 202 {'job': 4, 'status': 'queued'}",
+  "ana POST /groups/5/export/ -> 202 {'job': 5, 'status': 'queued'}",
+  "{dim}# after 12 s: jobs 1, 2, 4, 5 done; job 3 retrying, attempt 23",
+];
+const SEEN_C2 = [
+  "{dim}# again, with export_worker --max-attempts 3",
+  "{dim}# the same 5 requests, from Ben: 202 for each",
+  "exports:queue = []    exports:dead = ['3']",
+  "ben GET /exports/3 -> 200 {'job': 3, 'status': 'dead',",
+  "    'error': \"ValueError: unknown format 'xlsx'\"}",
+];
+const LOG_C = [
+  "17:13:31.367 w1 took job 1 (group 1, csv, attempt 1)",
+  "17:13:31.367 w2 took job 2 (group 2, csv, attempt 1)",
+  "17:13:31.877 w1 finished job 1: 41 messages -> group1-1.csv (0.51 s)",
+  "17:13:31.877 w2 finished job 2: 42 messages -> group2-2.csv (0.51 s)",
+  "17:13:31.877 w2 took job 3 (group 3, xlsx, attempt 1)",
+  "17:13:31.878 w1 took job 4 (group 4, csv, attempt 1)",
+  "17:13:32.383 w2 job 3 failed (ValueError: unknown format 'xlsx'); back on the queue",
+  "17:13:32.384 w1 finished job 4: 44 messages -> group4-4.csv (0.51 s)",
+  "17:13:32.384 w2 took job 5 (group 5, csv, attempt 1)",
+  "17:13:32.385 w1 took job 3 (group 3, xlsx, attempt 2)",
+  "17:13:32.891 w1 job 3 failed (ValueError: unknown format 'xlsx'); back on the queue",
+  "17:13:32.891 w1 took job 3 (group 3, xlsx, attempt 3)",
+  "17:13:32.891 w2 finished job 5: 45 messages -> group5-5.csv (0.51 s)",
+  "{dim}…",
+  "17:13:42.502 w2 took job 3 (group 3, xlsx, attempt 22)",
+  "17:13:43.008 w2 job 3 failed (ValueError: unknown format 'xlsx'); back on the queue",
+  "17:13:43.009 w1 took job 3 (group 3, xlsx, attempt 23)",
+];
+const LOG_C2 = [
+  "17:13:44.156 w1 took job 3 (group 3, xlsx, attempt 1)",
+  "17:13:44.661 w1 job 3 failed (ValueError: unknown format 'xlsx'); back on the queue",
+  "17:13:44.665 w2 took job 3 (group 3, xlsx, attempt 2)",
+  "17:13:45.172 w2 job 3 failed (ValueError: unknown format 'xlsx'); back on the queue",
+  "17:13:45.173 w1 took job 3 (group 3, xlsx, attempt 3)",
+  "17:13:45.678 w1 job 3 failed (ValueError: unknown format 'xlsx'); 3 attempts: moved to exports:dead",
+];
+const sceneC = {
+  key: "poison",
+  name: "C. A poison message",
+  intro: "Scenario C: two workers. One of five export requests asks for a format the worker can't write.",
+  setup,
+  init: { ana: { title: "Ana’s browser", text: "signed in" }, web: { text: "POST /groups/<g>/export/\n-> queue a job, answer 202" }, ...Q(), dead: { o: 0, text: "(empty)" },
+          k1: { text: "ready" }, k2: { text: "ready" }, k3: { cls: "skip", text: "not running" }, w3: { cls: "off" }, files: { text: "" },
+          seen: { text: "(no requests yet)" }, code: { title: "RETRYING A FAILED JOB", text: RETRY }, log: { title: LOGT, text: "" } },
+  steps: [
+    { cap: "Ana asks for five exports. Job 3 asks for format=xlsx, say from an old version of the mobile app. The view doesn't check the format, so all five get 202.",
+      beats: [...post(Q(1), seen(SEEN_C, 1), { fast: true }), ...post(Q(1, 2), seen(SEEN_C, 2), { fast: true }),
+              ...post(Q(1, 2, 3), seen(SEEN_C, 3), { fast: true }), ...post(Q(1, 2, 3, 4), seen(SEEN_C, 4), { fast: true }),
+              ...post(Q(1, 2, 3, 4, 5), merge({ ana: { text: "5 exports requested" } }, seen(SEEN_C, 5)), { fast: true })] },
+    { cap: "The workers take jobs 1 and 2 and finish them. w2 takes job 3, loads the group's messages, then finds no writer for xlsx: ValueError. The worker catches it and puts the job back at the end of the queue, as you would for a failure that might be temporary.",
+      beats: [...take(1, merge({ k1: { text: "job 1" } }, Q(2, 3, 4, 5)), 200), ...take(2, merge({ k2: { text: "job 2" } }, Q(3, 4, 5), wlog(LOG_C, 2, 2)), 200),
+              b(450, merge({ files: { text: "group1-1.csv\ngroup2-2.csv" } }, wlog(LOG_C, 4, 2))),
+              ...take(2, merge({ k2: { text: "job 3 (xlsx)" } }, Q(4, 5)), 200), ...take(1, merge({ k1: { text: "job 4" } }, Q(5), wlog(LOG_C, 6, 2)), 200),
+              b(450, merge({ k2: { cls: "bad", text: "job 3: ValueError" } }, Q(5, 3), wlog(LOG_C, 7, 1, "bad")))] },
+    { cap: "The others finish, and job 3 keeps coming back: whichever worker is free takes it, fails, and puts it back. After 12 s it has been tried 23 times, and it will be tried forever. One of the two workers is always busy with it, so every new export waits longer.",
+      beats: [b(450, merge({ files: { text: "group1-1.csv\ngroup2-2.csv\ngroup4-4.csv\ngroup5-5.csv" }, k2: { cls: "", text: "job 5" },
+                             k1: { cls: "bad", text: "job 3: attempt 2" } }, Q(), wlog(LOG_C, 13, 3))),
+              b(700, merge({ k1: { text: "job 3: attempt 23" }, k2: { cls: "bad", text: "job 3: attempt 22" } }, wlog(LOG_C, 17, 3, "bad"), seen(SEEN_C, 6, 1, "bad")))] },
+    { cap: "The fix is a limit: after 3 failed attempts, the worker moves the job to a second list, the dead-letter queue, instead of back onto the queue. Run again, with Ben sending the same five requests: jobs 1, 2, 4 and 5 are done, and job 3 is out of the way after its third try.",
+      beats: [b(300, merge({ ana: { title: "Ben’s browser", text: "signed in", cls: "" }, dead: { o: 1, text: "(empty)" }, k1: { cls: "", text: "ready" }, k2: { cls: "", text: "ready" }, files: { text: "" } }, Q(), seen(SEEN_C2, 2, 0),
+                           { code: { title: "RETRYING A FAILED JOB: --max-attempts 3" } })),
+              ...take(1, merge({ k1: { cls: "bad", text: "job 3: attempt 1" } }, wlog(LOG_C2, 1)), 200),
+              b(450, wlog(LOG_C2, 2)),
+              ...take(2, merge({ k2: { cls: "bad", text: "job 3: attempt 2" }, k1: { cls: "" } }, wlog(LOG_C2, 3)), 200),
+              b(450, wlog(LOG_C2, 4)),
+              ...take(1, merge({ k1: { cls: "bad", text: "job 3: attempt 3" }, k2: { cls: "", text: "ready" } }, wlog(LOG_C2, 5)), 200),
+              b(450, merge({ dead: { cls: "bad", text: "head -> 3" }, k1: { cls: "", text: "ready" },
+                             files: { text: "group1-1.csv\ngroup2-2.csv\ngroup4-4.csv\ngroup5-5.csv" } }, wlog(LOG_C2, 6, 1, "good"), seen(SEEN_C2, 3)))] },
+    { cap: "Ben checks on job 3: dead, with the error. One bad message can no longer take a worker's time away from everyone else's. Someone has to look at the dead-letter queue, fix the cause (here, the old app or a missing writer), and queue the job again.",
+      beats: post({}, merge({ ana: { text: "job 3: dead" } }, seen(SEEN_C2, 5, 2)), { noQueue: true }) },
+  ],
+};
+
+Anim.start({ scenes: [sceneA, sceneB, sceneC] });
+</script>
+</body>
+</html>
