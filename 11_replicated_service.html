@@ -197,10 +197,10 @@ svg .mono, svg .pkt text { font-family: ui-monospace, Menlo, Consolas, "Courier 
 <header>
   <p class="kicker">CS 4500 · Module 11 · Distributed Systems Patterns I · Animation</p>
   <h1>Replicated, load-balanced services: StudyHall behind the course’s proxy</h1>
-  <p class="sub">Identical StudyHall instances behind the course’s round-robin proxy, with the same flags as Part 2’s Procfile. In A, any instance can answer any request, and a new instance gets traffic once its health check passes. In B, an instance crashes and the proxy routes around it. In C, one piece of state kept in each instance’s memory breaks the pattern. Every response and log line shown is real: gunicorn, Django 6.1, PostgreSQL 16, Redis 6.2, and <code>cs4500_sys.proxy</code>.</p>
+  <p class="sub">Identical StudyHall instances behind the course’s round-robin proxy, with the same flags as Part 2’s Procfile. In A, any instance can answer any request, and a new instance gets traffic once its health check passes. In B, an instance crashes and the proxy routes around it. In C, a file saved on one instance’s own disk breaks the pattern. Every response and log line shown is real: gunicorn, Django 6.1, PostgreSQL 16, and <code>cs4500_sys.proxy</code>.</p>
 </header>
 <main class="anim">
-  <svg class="stage" viewBox="0 0 1000 680" role="img" aria-label="Animated diagram: Ana's and Ben's browsers on the left, the course's proxy in the middle, three StudyHall instances (web1, web2, web3) to its right, and PostgreSQL and Redis on the far right. A blue marker carries each request from a browser through the proxy to an instance, and a green or red marker carries the response back. Below: the responses the browsers got, the configuration, and the proxy's real log. The caption below describes each step."></svg>
+  <svg class="stage" viewBox="0 0 1000 680" role="img" aria-label="Animated diagram: Ana's and Ben's browsers on the left, the course's proxy in the middle, three StudyHall instances (web1, web2, web3) to its right, and PostgreSQL (and, in scenario C's fix, a shared disk) on the far right. A blue marker carries each request from a browser through the proxy to an instance, and a green or red marker carries the response back. Below: the responses the browsers got, the configuration, and the proxy's real log. The caption below describes each step."></svg>
 </main>
 <script>
 "use strict";
@@ -683,7 +683,7 @@ const STAGE = panel("box", "ana", 8, 34, 210, 64, "Ana’s browser") + panel("bo
   panel("box", "proxy", 276, 60, 210, 104, "proxy (the course’s)") +
   panel("box", "web1", 548, IY[1], 254, 74, "web1 · gunicorn :8101") + panel("box", "web2", 548, IY[2], 254, 74, "web2 · gunicorn :8102") +
   panel("box", "web3", 548, IY[3], 254, 74, "web3 · gunicorn :8103") +
-  cyl("pg", 820, 14, 172, 134, "PostgreSQL") + cyl("redis", 820, 160, 172, 96, "Redis") +
+  cyl("pg", 820, 14, 172, 134, "PostgreSQL") + cyl("store", 820, 160, 172, 96, "Shared disk") +
   panel("card", "seen", 8, 270, 560, 170, "WHAT THE BROWSERS GOT (real responses)") +
   panel("dark", "code", 580, 270, 412, 170, "") + panel("dark", "log", 8, 452, 984, 220, "") +
   mark("q", "→") + mark("r", "←", "up");
@@ -717,14 +717,14 @@ python -m cs4500_sys.proxy --listen 8100
   --upstream 127.0.0.1:8101 --upstream 127.0.0.1:8102
   --upstream 127.0.0.1:8103
   --health /healthz --interval 0.5 --retry connect`;
-const HEALTH = `# studyhall/views.py: GET /healthz
-def health(request):
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
-    except Exception as e:
-        return JsonResponse({...}, status=503)   # unhealthy
-    return JsonResponse({"status": "ok"})`;
+const HEALTH = `Every 0.5 s the proxy sends GET /healthz
+to each instance it was given.
+
+  answers 200          -> in the rotation
+  anything else,
+  or no answer         -> left out
+
+The proxy never starts or restarts anything.`;
 
 // ---------- A: any instance can answer ----------
 const SEEN_A = [
@@ -750,21 +750,21 @@ const LOG_A = [
   "proxy on port 8100 -> ['127.0.0.1:8101', '127.0.0.1:8102', '127.0.0.1:8103']; health=/healthz every 0.5s; retry=connect",
   "upstream 127.0.0.1:8101 is up",
   "upstream 127.0.0.1:8102 is up",
-  "request_id=f3ed9… POST /login/ -> 127.0.0.1:8101 200 133ms",
-  "request_id=d8995… GET /groups/7/ -> 127.0.0.1:8102 200 4ms",
-  "request_id=0ee3b… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
-  "request_id=22049… GET /groups/7/ -> 127.0.0.1:8101 200 4ms",
-  "request_id=c012a… POST /login/ -> 127.0.0.1:8102 200 130ms",
-  "request_id=9e003… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
+  "request_id=c946e… POST /login/ -> 127.0.0.1:8101 200 146ms",
+  "request_id=c0477… GET /groups/7/ -> 127.0.0.1:8102 200 5ms",
+  "request_id=e5436… GET /groups/7/ -> 127.0.0.1:8101 200 4ms",
+  "request_id=5929e… GET /groups/7/ -> 127.0.0.1:8101 200 4ms",
+  "request_id=d8cf9… POST /login/ -> 127.0.0.1:8102 200 139ms",
+  "request_id=a49f8… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
 ];
 const LOG_A2 = [
   "upstream 127.0.0.1:8103 is up",
-  "request_id=624a4… GET /groups/7/ -> 127.0.0.1:8101 200 10ms",
-  "request_id=fdde6… GET /groups/7/ -> 127.0.0.1:8102 200 16ms",
-  "request_id=7862d… GET /groups/7/ -> 127.0.0.1:8103 200 8ms",
-  "request_id=7c8b0… GET /groups/7/ -> 127.0.0.1:8101 200 6ms",
-  "request_id=61d05… GET /groups/7/ -> 127.0.0.1:8102 200 5ms",
-  "request_id=53729… GET /groups/7/ -> 127.0.0.1:8103 200 5ms",
+  "request_id=3e224… GET /groups/7/ -> 127.0.0.1:8101 200 7ms",
+  "request_id=26d7d… GET /groups/7/ -> 127.0.0.1:8102 200 6ms",
+  "request_id=9172e… GET /groups/7/ -> 127.0.0.1:8103 200 6ms",
+  "request_id=0fa1c… GET /groups/7/ -> 127.0.0.1:8101 200 6ms",
+  "request_id=26201… GET /groups/7/ -> 127.0.0.1:8102 200 4ms",
+  "request_id=ea53f… GET /groups/7/ -> 127.0.0.1:8103 200 5ms",
 ];
 const sceneA = {
   key: "any",
@@ -773,12 +773,12 @@ const sceneA = {
   setup,
   init: { ana: { text: "" }, ben: { text: "" }, proxy: { text: "round-robin: web1, web2, web3\nchecks GET /healthz every 0.5 s\n--retry connect" },
           web1: { text: "running" }, web2: { text: "running" }, web3: { cls: "skip", text: "not started" }, w3: { cls: "off" },
-          pg: { text: "django_session:\n(empty)" }, redis: { cls: "dim", text: "(not used here)" },
+          pg: { text: "django_session:\n(empty)" }, store: { o: 0 },
           seen: { text: "(no requests yet)" }, code: { title: "THE PROXY", text: PROXY_CMD }, log: { title: LOGT, text: "" } },
   steps: [
     { cap: "The proxy checks GET /healthz on every instance every half second. web1 and web2 answer 200, so they're in the rotation. Nothing answers on web3's port: connection refused, so the proxy keeps it out. That check is what makes it safe to list an instance before it's ready.",
       beats: [b(500, merge({ web3: { text: "not started: health check refused" }, w3: { cls: "down" }, w1: { cls: "" }, w2: { cls: "" },
-                code: { title: "THE HEALTH CHECK EACH INSTANCE ANSWERS", text: HEALTH } }, plog(LOGT, LOG_A, 6, 5)))] },
+                code: { title: "THE PROXY’S HEALTH CHECK", text: HEALTH } }, plog(LOGT, LOG_A, 6, 5)))] },
     { cap: "Ana signs in. The proxy sends the POST to web1, the next instance in its rotation. web1 checks her password and saves her session in PostgreSQL. Her browser gets a session cookie.",
       beats: trip("ana", 1, merge({ pg: { cls: "active", text: "django_session:\nana's session" } }, plog(LOGT, LOG_A, 7)),
                   merge({ ana: { text: "signed in (via web1)" }, pg: { cls: "" } }, seen(SEEN_A, 1))) },
@@ -813,15 +813,15 @@ const SEEN_B = [
 ];
 const LOG_B = [
   "{dim}# SIGKILL to web2's whole process group (what cs4500-sys kill web2 does)",
-  "request_id=c992c… GET /groups/7/ -> 127.0.0.1:8101 200 6ms",
+  "request_id=9b09a… GET /groups/7/ -> 127.0.0.1:8101 200 5ms",
   "upstream 127.0.0.1:8102 is down (connection failed)",
-  "request_id=1157d… GET /groups/7/ -> 127.0.0.1:8103 200 4ms after trying ['127.0.0.1:8102']",
-  "request_id=0933c… GET /groups/7/ -> 127.0.0.1:8103 200 4ms",
-  "request_id=6b43d… GET /groups/7/ -> 127.0.0.1:8101 200 4ms",
+  "request_id=a0c59… GET /groups/7/ -> 127.0.0.1:8103 200 4ms after trying ['127.0.0.1:8102']",
+  "request_id=a3d2c… GET /groups/7/ -> 127.0.0.1:8103 200 3ms",
+  "request_id=8bd2e… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
   "upstream 127.0.0.1:8102 is up",
-  "request_id=672bd… GET /groups/7/ -> 127.0.0.1:8102 200 3ms",
-  "request_id=d0d53… GET /groups/7/ -> 127.0.0.1:8103 200 3ms",
-  "request_id=0e080… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
+  "request_id=724c6… GET /groups/7/ -> 127.0.0.1:8102 200 5ms",
+  "request_id=c6128… GET /groups/7/ -> 127.0.0.1:8103 200 4ms",
+  "request_id=344f3… GET /groups/7/ -> 127.0.0.1:8101 200 4ms",
 ];
 const sceneB = {
   key: "crash",
@@ -830,7 +830,7 @@ const sceneB = {
   setup,
   init: { ana: { text: "signed in" }, ben: { cls: "skip", text: "" }, proxy: { text: "round-robin: web1, web2, web3\nchecks GET /healthz every 0.5 s\n--retry connect" },
           web1: { text: "running" }, web2: { text: "running" }, web3: { text: "running" },
-          pg: { text: "django_session:\nana's session" }, redis: { cls: "dim", text: "(not used here)" },
+          pg: { text: "django_session:\nana's session" }, store: { o: 0 },
           seen: { text: "(no requests yet)" }, code: { title: "THE PROXY", text: PROXY_CMD }, log: { title: LOGT, text: "" } },
   steps: [
     { cap: "web2's processes are killed. The proxy doesn't know yet: its next health check is up to half a second away. Ana's next request happens to be web1's turn, and gets 200 as usual.",
@@ -846,92 +846,95 @@ const sceneB = {
               ...trip("ana", 1, plog(LOGT, LOG_B, 6), seen(SEEN_B, 4), { fast: true })] },
     { cap: "Restart web2 (cs4500-sys start web2). The proxy never restarts anything; its health check only decides where traffic goes, which is the job of a readiness check. Restarting a dead or stuck process is the job of a liveness check and whatever supervises the processes. Once /healthz answers 200 again, web2 is back in the rotation.",
       beats: [b(500, merge({ web2: { cls: "good", text: "restarted: health check 200" }, w2: { cls: "" } }, plog(LOGT, LOG_B, 7), seen(SEEN_B, 5)))] },
-    { cap: "Back to web2, web3, web1. The retry in step 2 worked because the connection was refused. If web2 had died in the middle of a request, the proxy couldn't know whether the request ran, so with --retry connect the client gets a 502: Module 1's lost-response problem, and the reason POSTs need idempotency keys.",
+    { cap: "Back to web2, web3, web1: three instances share the load again, and Ana never saw an error.",
       beats: [...trip("ana", 2, plog(LOGT, LOG_B, 8), seen(SEEN_B, 6), { fast: true }),
               ...trip("ana", 3, plog(LOGT, LOG_B, 9), seen(SEEN_B, 7), { fast: true }),
               ...trip("ana", 1, plog(LOGT, LOG_B, 10), merge({ web2: { cls: "" } }, seen(SEEN_B, 8)), { fast: true })] },
   ],
 };
 
-// ---------- C: state in an instance's memory ----------
-const LOCMEM = `# config/settings.py
-CACHES = {"default": {"BACKEND":
-    "django.core.cache.backends.locmem.LocMemCache"}}
+// ---------- C: a file on one instance's disk ----------
+const VIEW = `# studyhall/views.py: download_file
+f = get_object_or_404(GroupFile,
+        pk=file_id, group_id=group_id)
+#   the row: in PostgreSQL, shared by all
+return FileResponse(f.file.open("rb"))
+#   the bytes: under MEDIA_ROOT, on the
+#   disk of whichever instance runs this`;
+const SHARED = `# config/settings.py, on both instances
+{add}MEDIA_ROOT = "/tmp/cs4500-rs-verify/shared-disk"
 
-# Module 9's RateLimitMiddleware, on every POST:
-cache.add(key, 0, timeout=60)    # "rl:user:ana"
-if cache.incr(key) > 5:
-    return JsonResponse({"error": "too many requests"},
-                        status=429)`;
-const REDIS = `# config/settings.py (was LocMemCache)
-{add}CACHES = {"default": {
-{add}    "BACKEND":
-{add}        "django.core.cache.backends.redis.RedisCache",
-{add}    "LOCATION": "redis://127.0.0.1:56379/0"}}
-
-# RateLimitMiddleware: unchanged`;
-const post = (n, inst, status) => `ana POST /groups/7/join/ #${String(n).padStart(2)} -> ${status}${inst ? " " + inst : ""}`;
-const SEEN_C = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => post(n, n % 2 ? "web1" : "web2", 201))
-  .concat(["{fail}" + post(11, "", 429), "{fail}" + post(12, "", 429), "201s: 10"]);
-const SEEN_C2 = [1, 2, 3, 4, 5].map((n) => post(n, n % 2 ? "web1" : "web2", 201))
-  .concat([6, 7, 8, 9, 10, 11, 12].map((n) => "{fail}" + post(n, "", 429))).concat(["201s: 5"]);
+# In production: a network file system or an
+# object store, set with Django's STORAGES.
+# The views don't change.`;
+const NOTES = "200 Quiz 3: chapters 4-6, bring a calculator";
+const SEEN_C = [
+  "ana POST /login/           -> 200 (web1)",
+  "ana POST /groups/7/files/  -> 201 {'id': 1, 'file': 'groups/quiz3-notes.txt', 'instance': 'web2'}",
+  "ben POST /login/           -> 200 (web1)",
+  "ben GET /groups/7/files/1  -> " + NOTES,
+  "{fail}ben GET /groups/7/files/1  -> 500 Server Error (500)",
+  "ben GET /groups/7/files/1  -> " + NOTES,
+  "{fail}ben GET /groups/7/files/1  -> 500 Server Error (500)",
+];
+const SEEN_C2 = [
+  "{dim}# MEDIA_ROOT shared; the same steps (this upload is id 2)",
+  "ana POST /groups/7/files/  -> 201 {'id': 2, 'file': 'groups/quiz3-notes.txt', 'instance': 'web2'}",
+  "ben GET /groups/7/files/2  -> " + NOTES,
+  "ben GET /groups/7/files/2  -> " + NOTES,
+  "ben GET /groups/7/files/2  -> " + NOTES,
+  "ben GET /groups/7/files/2  -> " + NOTES,
+];
 const LOG_C = [
-  "request_id=cdfec\u2026 POST /login/ -> 127.0.0.1:8101 200 149ms",
-  "request_id=9872d\u2026 GET /groups/7/ -> 127.0.0.1:8102 200 4ms",
-  "request_id=f2f3d\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
-  "request_id=2bf84\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
-  "request_id=eaf76\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
-  "request_id=4bf42\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 4ms",
-  "request_id=8d558\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
-  "request_id=9d020\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
-  "request_id=f397a\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
-  "request_id=9d3cf\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
-  "request_id=f5dd1\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
-  "request_id=2f57f\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
-  "request_id=bbcd5\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
-  "request_id=9596f\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
+  "request_id=761f1… POST /login/ -> 127.0.0.1:8101 200 154ms",
+  "request_id=0408e… POST /groups/7/files/ -> 127.0.0.1:8102 201 10ms",
+  "request_id=8cc15… POST /login/ -> 127.0.0.1:8101 200 127ms",
+  "request_id=b5633… GET /groups/7/files/1 -> 127.0.0.1:8102 200 6ms",
+  "request_id=8cbe9… GET /groups/7/files/1 -> 127.0.0.1:8101 500 6ms",
+  "request_id=612b9… GET /groups/7/files/1 -> 127.0.0.1:8102 200 4ms",
+  "request_id=20903… GET /groups/7/files/1 -> 127.0.0.1:8101 500 4ms",
 ];
 const LOG_C2 = [
-  "request_id=81dd9\u2026 POST /login/ -> 127.0.0.1:8101 200 180ms",
-  "request_id=11b9d\u2026 GET /groups/7/ -> 127.0.0.1:8102 200 4ms",
-  "request_id=ee6c6\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
-  "request_id=ad8cb\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 28ms",
-  "request_id=4af7c\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 4ms",
-  "request_id=63b4f\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
-  "request_id=65f09\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
-  "request_id=64689\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
-  "request_id=75f6f\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
-  "request_id=bcf04\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
-  "request_id=90650\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
-  "request_id=c458a\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
-  "request_id=4ec72\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
-  "request_id=3bf9a\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
+  "request_id=9f307… POST /login/ -> 127.0.0.1:8101 200 138ms",
+  "request_id=0a0d9… POST /groups/7/files/ -> 127.0.0.1:8102 201 5ms",
+  "request_id=d9291… POST /login/ -> 127.0.0.1:8101 200 123ms",
+  "request_id=34cf9… GET /groups/7/files/2 -> 127.0.0.1:8102 200 4ms",
+  "request_id=6fd00… GET /groups/7/files/2 -> 127.0.0.1:8101 200 4ms",
+  "request_id=29cc2… GET /groups/7/files/2 -> 127.0.0.1:8102 200 3ms",
+  "request_id=0d356… GET /groups/7/files/2 -> 127.0.0.1:8101 200 3ms",
 ];
-const cnt = (n) => `LocMemCache in this process:\nrl:user:ana = ${n}`;
+const WEB1_ERR = "500: FileNotFoundError: No such file\nor directory: '…/disk-web1/groups/…'";
 const sceneC = {
-  key: "memory",
-  name: "C. State in one instance’s memory",
-  intro: "Scenario C: two instances, one gunicorn worker each, and Module 9's rate limiter: at most 5 POSTs a minute per user. The limiter counts with Django's cache, and CACHES is LocMemCache, which keeps the cache in the memory of each process. Ana posts 12 times in a row.",
+  key: "disk",
+  name: "C. A file on one instance’s disk",
+  intro: "Scenario C: two instances. Members can share files with a group. Each file's row is in PostgreSQL, but Django saves the file itself under MEDIA_ROOT, on the disk of the instance that handled the upload. On one machine we gave each instance its own folder, as separate machines or containers would each have their own disk.",
   setup,
-  init: { ana: { text: "signed in" }, ben: { cls: "skip", text: "" }, proxy: { text: "round-robin: web1, web2\nchecks GET /healthz every 0.5 s\n--retry connect" },
-          web1: { text: cnt(0) }, web2: { text: cnt(0) }, web3: { cls: "skip", text: "not used in this run" }, w3: { cls: "off" },
-          pg: { text: "django_session:\nana's session" }, redis: { cls: "dim", text: "(not used yet)" },
-          seen: { text: "(no requests yet)" }, code: { title: "THE RATE LIMIT", text: LOCMEM }, log: { title: LOGT, text: "" } },
+  init: { ana: { text: "" }, ben: { cls: "", text: "" }, proxy: { text: "round-robin: web1, web2\nchecks GET /healthz every 0.5 s\n--retry connect" },
+          web1: { text: "MEDIA_ROOT: web1's own disk\n(no files)" }, web2: { text: "MEDIA_ROOT: web2's own disk\n(no files)" },
+          web3: { cls: "skip", text: "not used in this run" }, w3: { cls: "off" },
+          pg: { text: "studyhall_groupfile:\n(empty)" }, store: { o: 0 },
+          seen: { text: "(no requests yet)" }, code: { title: "WHERE THE FILE COMES FROM", text: VIEW }, log: { title: LOGT, text: "" } },
   steps: [
-    { cap: "POST 1 goes to web1, whose own counter goes to 1. POST 2 goes to web2, whose own counter, a different one in a different process, also goes to 1. Neither instance knows about the other's count.",
-      beats: [...trip("ana", 1, { web1: { text: cnt(1) } }, seen(SEEN_C, 1), { fast: true }),
-              ...trip("ana", 2, { web2: { text: cnt(1) } }, seen(SEEN_C, 2), { fast: true })] },
-    { cap: "POSTs 3 to 10 alternate the same way. Each instance counts five of Ana's POSTs, and each one is at or under the limit, so all ten get 201 Created.",
-      beats: [b(900, merge({ web1: { text: cnt(5) }, web2: { text: cnt(5) } }, seen(SEEN_C, 10, 8)))] },
-    { cap: "POST 11 lands on web1, whose count goes to 6: 429. POST 12 lands on web2: 6, 429. A limit of 5 a minute let 10 through, because each instance enforced it alone.",
-      beats: [...trip("ana", 1, { web1: { cls: "bad", text: cnt(6) } }, seen(SEEN_C, 11), { fast: true, bad: true }),
-              ...trip("ana", 2, { web2: { cls: "bad", text: cnt(6) } }, merge(seen(SEEN_C, 13, 3, "bad"), plog(LOGT, LOG_C, LOG_C.length, 2)), { fast: true, bad: true })] },
-    { cap: "And Part 2's Procfile runs 2 gunicorn workers per instance, so two instances means four processes and four counters. How many POSTs get through then depends on which worker takes each one: in our runs, anywhere from 10 to all 12.",
-      beats: [b(400, merge({ web1: { cls: "bad", text: "2 workers: 2 counters" }, web2: { cls: "bad", text: "2 workers: 2 counters" } }))] },
-    { cap: "The fix is to keep the counter where every process sees the same one: CACHES = RedisCache. Same middleware, same 12 POSTs: 5 get 201, and the sixth gets 429 whichever instance it lands on. That's the rule for this pattern: an instance keeps nothing in its own memory that the next request might need.",
-      beats: [b(600, merge({ web1: { cls: "good", text: "no counter of its own" }, web2: { cls: "good", text: "no counter of its own" },
-                redis: { cls: "ok", text: "one shared counter:\n:1:rl:user:ana" }, ana: { cls: "", text: "6th POST: 429" }, code: { title: "THE FIX", text: REDIS, cls: "good" } },
-                seen(SEEN_C2, 13, 8, "good"), plog(LOGT + ": THE FIX", LOG_C2, LOG_C2.length, 2, "good")))] },
+    { cap: "Ana signs in (through web1) and uploads quiz3-notes.txt to group 7. The upload lands on web2. web2 writes the file's row to PostgreSQL and the file itself to its own disk.",
+      beats: [...trip("ana", 1, plog(LOGT, LOG_C, 1), merge({ ana: { text: "signed in" } }, seen(SEEN_C, 1)), { fast: true }),
+              ...trip("ana", 2, merge({ web2: { text: "MEDIA_ROOT: web2's own disk\ngroups/quiz3-notes.txt" },
+                                        pg: { cls: "active", text: "studyhall_groupfile:\nid 1 ·\n  groups/\n  quiz3-notes.txt" } }, plog(LOGT, LOG_C, 2)),
+                      merge({ ana: { text: "uploaded (via web2)" }, pg: { cls: "" } }, seen(SEEN_C, 2)))] },
+    { cap: "Ben signs in and opens the file. His request goes to web2, which has it: 200, and he gets the notes.",
+      beats: [...trip("ben", 1, plog(LOGT, LOG_C, 3), merge({ ben: { text: "signed in" } }, seen(SEEN_C, 3)), { fast: true }),
+              ...trip("ben", 2, plog(LOGT, LOG_C, 4), merge({ ben: { text: "got the notes (via web2)" } }, seen(SEEN_C, 4)))] },
+    { cap: "Ben reloads, and this time the proxy sends him to web1. web1 finds the row in PostgreSQL, so get_object_or_404 succeeds, but the file isn't on web1's disk. Opening it raises FileNotFoundError, and Ben gets a 500.",
+      beats: trip("ben", 1, merge({ web1: { text: WEB1_ERR } }, plog(LOGT, LOG_C, 5, 1, "bad")),
+                  merge({ ben: { text: "500 Server Error" } }, seen(SEEN_C, 5)), { bad: true }) },
+    { cap: "Two more reloads: web2 gives 200, and web1 gives 500 again. The page works on every other request, so it looks random. And if web2 were replaced, as containers are on a redeploy, the file would be gone for everyone.",
+      beats: [...trip("ben", 2, plog(LOGT, LOG_C, 6, 1, "bad"), merge({ ben: { text: "got the notes (via web2)" } }, seen(SEEN_C, 6)), { fast: true }),
+              ...trip("ben", 1, plog(LOGT, LOG_C, 7, 1, "bad"), merge({ ben: { text: "500 Server Error" } }, seen(SEEN_C, 7, 1, "bad")), { fast: true, bad: true })] },
+    { cap: "The fix: point MEDIA_ROOT, on every instance, at storage they all share. The same steps then give 200 four times, from web2 and web1 alike. The rule for this pattern: an instance keeps nothing on its own disk or in its own memory that a later request might need.",
+      beats: [b(600, merge({ web1: { cls: "good", text: "MEDIA_ROOT: the shared disk" }, web2: { cls: "good", text: "MEDIA_ROOT: the shared disk" },
+                store: { o: 1, cls: "ok", text: "groups/\n  quiz3-notes.txt" },
+                pg: { text: "studyhall_groupfile:\nid 2 ·\n  groups/\n  quiz3-notes.txt" }, ben: { cls: "good", text: "got the notes, every time" },
+                code: { title: "THE FIX", text: SHARED, cls: "good" } },
+                seen(SEEN_C2, 6, 4, "good"), plog(LOGT + ": THE FIX", LOG_C2, LOG_C2.length, 4, "good")))] },
   ],
 };
 

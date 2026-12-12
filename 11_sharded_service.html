@@ -752,7 +752,7 @@ const sceneA = {
       beats: write(4, "ana", 31, 3832313845, 1, "shard1", ROW.a31) },
     { cap: "Dee posts in group 40, which hashes to shard2. Each shard now owns a slice of the groups. Notice that each database numbers its own rows, so three different messages now have id 1: sharded tables need ids that are unique everywhere, such as UUIDs.",
       beats: write(5, "dee", 40, 3693793700, 2, "shard2", ROW.d40) },
-    { cap: "Opening group 7's page calls messages_for(7). The same shard_for(7) picks shard0, and only shard0 is asked; shard1 and shard2 never see the query. Queries keyed by the shard key go to one shard. A query that isn't, such as “all of Ana's messages”, would have to ask all three.",
+    { cap: "Opening group 7's page calls messages_for(7). The same shard_for(7) picks shard0, and only shard0 is asked; shard1 and shard2 never see the query. Reading a group's messages touches one database.",
       beats: [b(0, merge({ inst: { cls: "active", text: "messages_for(7)" }, code: { text: SHARDING_PY("read") },
                     calc: { cls: "active", text: "crc32('7') = 1790921346\n1790921346 % 3 = 0   ->  shard0" },
                     w0: { cls: "" }, w1: { cls: "off" }, w2: { cls: "off" }, shard0: { cls: "" }, shard1: { cls: "dim" }, shard2: { cls: "dim" } },
