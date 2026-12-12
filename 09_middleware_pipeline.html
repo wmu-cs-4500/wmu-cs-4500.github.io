@@ -163,6 +163,34 @@ svg .mono, svg .pkt text { font-family: ui-monospace, Menlo, Consolas, "Courier 
 .mw-mark text { fill: #fff; font-weight: 700; font-size: 14px; }
 .mw-mark.up circle { fill: var(--resp); }
 .mw-mark.bad circle { fill: var(--bad); }
+/* ---- Module 11: replicas, shards, leases ---- */
+.rs-wire line { stroke: #c9d3d9; stroke-width: 2.5; }
+.rs-wire.on line { stroke: var(--req); stroke-width: 4; }
+.rs-wire.down line { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 6 5; }
+.rs-wire.off line { stroke: #e3e8ec; }
+.rs-db .ttl { font-size: 13px; }
+.rs-db .t { font-size: 11.5px; }
+.db.active .cyl { stroke: #B26A00; stroke-width: 3; fill: #FFF1D0; }
+.db.dim .cyl { stroke: #c9d3d9; } .db.dim .ttl, .db.dim .t { fill: #9aa5ad; }
+.mw-mark.amber circle { fill: #B26A00; } .mw-mark.dim circle { fill: #9aa5ad; }
+/* shard colors: each is also written out in text, never color alone */
+.s0 { --sc: #1C7293; } .s1 { --sc: #6A4C93; } .s2 { --sc: #B26A00; } .s3 { --sc: #2E7D32; }
+.chip rect { fill: #fff; stroke: var(--sc, #9aa5ad); stroke-width: 2.5; }
+.chip .band { fill: var(--sc, #9aa5ad); stroke: none; }
+.chip text { font-size: 13px; } .chip .lbl { font-weight: 700; } .chip .sh { fill: #fff; font: 700 11.5px ui-monospace, Menlo, Consolas, monospace; }
+.chip.moved rect:first-child { stroke-width: 4; stroke-dasharray: 5 3; }
+.chip.moved .mv { fill: var(--bad); font-weight: 700; }
+.chip.kept .mv { fill: var(--muted); }
+.ring-base { fill: none; stroke: #d6dce1; stroke-width: 10; }
+.ring-arc { fill: none; stroke: var(--sc); stroke-width: 10; stroke-linecap: butt; }
+.rpt path { fill: var(--sc); stroke: #fff; stroke-width: 2; }
+.rpt text { font: 700 12px ui-monospace, Menlo, Consolas, monospace; fill: var(--sc); }
+.gdot circle { fill: #fff; stroke: var(--sc); stroke-width: 3; }
+.gdot text { font-size: 11px; font-weight: 700; fill: #1a1a1a; }
+.gdot.moved circle { fill: #FDECEC; stroke-width: 4; }
+.gauge .track { fill: #e3e8ec; } .gauge .bar { fill: var(--teal); }
+.gauge text { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gauge.late .bar { fill: var(--bad); } .gauge.late text { fill: var(--bad); }
 </style>
 </head>
 <body>
@@ -613,7 +641,33 @@ const Anim = (() => {
     return s;
   }
 
-  return { start, b, show, node, packetStage, L, R, MID, REQY, RESPY, MW, mwLayers };
+  // ---------- building blocks for pages that draw their own stage (Module 11) ----------
+  // panel(kind, id, x, y, w, h, title, opts): kind "box" (teal node; cls active/good/bad/skip/done),
+  // "card" (white; opts.prose for proportional text), or "dark" (code or a log). Text goes in .t.
+  function panel(kind, id, x, y, w, h, ttl, o = {}) {
+    const cls = { box: "mw-box", card: "mw-card", dark: "mw-dark" }[kind] + (o.cls ? " " + o.cls : "");
+    const ty = y + (o.ttlY || 18), tx = x + (o.pad || 12);
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="${cls}">
+      <rect${kind === "box" ? ' class="frame"' : ""} x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>
+      <text class="ttl" x="${tx}" y="${ty}">${ttl}</text>
+      <text class="t${o.prose ? " prose" : ""}" x="${tx}" y="${ty + (o.gap || 19)}" data-lh="${o.lh || "1.32em"}"></text></g>`;
+  }
+  // A database drawn as a cylinder; title above the rows.
+  function cyl(id, x, y, w, h, ttl, o = {}) {
+    const rx = w / 2, ry = 10;
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="db rs-db${o.cls ? " " + o.cls : ""}">
+      <path class="cyl" d="M${x} ${y + ry} a${rx} ${ry} 0 0 0 ${w} 0 a${rx} ${ry} 0 0 0 ${-w} 0 V${y + h - ry} a${rx} ${ry} 0 0 0 ${w} 0 V${y + ry}"/>
+      <text class="ttl" x="${x + rx}" y="${y + ry + 22}" text-anchor="middle">${ttl}</text>
+      <text class="t mono" x="${x + 12}" y="${y + ry + 42}" data-lh="1.3em"></text></g>`;
+  }
+  // A marker that moves (a request, a response); place it with {x, y, o}.
+  const mark = (id, label, cls = "") =>
+    `<g id="${id}" data-a class="mw-mark ${cls}"><circle r="11"/><text y="5" text-anchor="middle">${label}</text></g>`;
+  // A connection whose state is a class: on (in use), down (dashed red), off (faded).
+  const wire = (id, x1, y1, x2, y2) =>
+    `<g id="${id}" data-a data-o="1" class="rs-wire"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/></g>`;
+
+  return { start, b, show, node, packetStage, L, R, MID, REQY, RESPY, MW, mwLayers, panel, cyl, mark, wire };
 })();
 </script>
 <script>

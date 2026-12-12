@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ownership election: one nightly job, three replicas · CS 4500</title>
+<style>
+:root {
+  --teal: #1C7293; --ink: #1A1A1A; --muted: #55606a; --rule: #d6dce1; --tint: #F2F7F9;
+  --req: #1C7293; --resp: #2E7D32; --bad: #C62828; --retry: #6A4C93; --warn: #8A5300;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: #fff;
+  font: 400 1.05rem/1.5 Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+header { border-bottom: 3px solid var(--rule); padding: 14px 24px 10px; }
+.kicker { margin: 0; color: var(--teal); font-weight: 700; font-size: .9rem; letter-spacing: .05em; text-transform: uppercase; }
+h1 { margin: 2px 0 0; font: 700 1.75rem/1.25 "Noto Serif", Georgia, "Times New Roman", serif; }
+.sub { margin: 4px 0 0; color: var(--muted); }
+main.anim { max-width: 1180px; margin: 0 auto; padding: 14px 20px 40px; }
+button, select { font: inherit; font-size: .95rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.tabs button { border: 1px solid var(--teal); background: #fff; color: var(--teal); border-radius: 18px; padding: 5px 14px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--teal); color: #fff; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.controls button { border: 1px solid #9fb0bb; background: #fff; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+.controls button.primary { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 700; }
+.controls button:disabled { opacity: .45; cursor: default; }
+.controls label { margin-left: 6px; color: var(--muted); }
+.stepnum { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid #f0a500; outline-offset: 2px; }
+svg.stage { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 10px; background: #fff; }
+.caption { min-height: 4.6em; margin: 12px 0 6px; padding: 10px 16px; font-size: 1.2rem; line-height: 1.45;
+  background: var(--tint); border-left: 6px solid var(--teal); border-radius: 4px; }
+.keys { margin: 4px 0 14px; color: var(--muted); font-size: .9rem; }
+kbd { font: .85em ui-monospace, Menlo, Consolas, monospace; border: 1px solid #b9c3ca; border-radius: 4px; padding: 0 4px; background: #f7f9fa; }
+.transcript { border-top: 1px solid var(--rule); padding-top: 8px; }
+.transcript summary { cursor: pointer; color: var(--teal); font-weight: 700; }
+.transcript h3 { margin: 14px 0 4px; font-size: 1.05rem; }
+.transcript ol { margin-top: 4px; } .transcript li { margin-bottom: 4px; max-width: 80ch; }
+
+/* ---- SVG ---- */
+svg text { white-space: pre; font-family: Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; fill: var(--ink); }
+svg .mono, svg .pkt text { font-family: ui-monospace, Menlo, Consolas, "Courier New", monospace; }
+.wire { stroke: #9aa7b0; stroke-width: 3; stroke-dasharray: 2 6; stroke-linecap: round; }
+.router { fill: #fff; stroke: #9aa7b0; stroke-width: 2; }
+.netlabel { fill: var(--muted); font-size: 15px; font-style: italic; }
+.node { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2.5; }
+.nodettl { font-size: 21px; font-weight: 700; }
+.nodesub { fill: var(--muted); font-size: 14px; }
+.stat { font-size: 14px; font-weight: 700; fill: var(--teal); }
+.pkt rect { fill: var(--req); }
+.pkt text { fill: #fff; font-size: 13px; }
+.pkt.resp rect { fill: var(--resp); }
+.pkt.retry rect { fill: var(--retry); }
+.pkt.lost rect { fill: var(--bad); }
+.pkt.dim rect { fill: #8d99a2; }
+.pkt.small rect { fill: #4b8fab; }
+.xmark circle { fill: #fff; stroke: var(--bad); stroke-width: 3; }
+.xmark path { stroke: var(--bad); stroke-width: 4; stroke-linecap: round; }
+.xmark text { fill: var(--bad); font-weight: 700; font-size: 14px; }
+.clock text { font-size: 24px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.timer text { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.timer .track { fill: #e3e8ec; } .timer .bar { fill: var(--teal); }
+.timer .tick { stroke: var(--bad); stroke-width: 2; } .timer .ticklbl { font-size: 11px; font-weight: 400; fill: var(--bad); }
+.timer.late text { fill: var(--bad); } .timer.late .bar { fill: var(--bad); }
+.bubble path { fill: #FFF8E6; stroke: var(--warn); stroke-width: 1.5; }
+.bubble text { font-size: 14px; fill: #4a3000; }
+.bubble.good path { fill: #EAF6EB; stroke: var(--resp); } .bubble.good text { fill: #1e4d21; }
+.db .cyl { fill: #F4F6F8; stroke: #6f7f8a; stroke-width: 2; }
+.db .ttl { font-size: 14px; font-weight: 700; fill: var(--muted); }
+.db .t { font-size: 13px; }
+.db.alert .cyl { stroke: var(--bad); stroke-width: 3; fill: #FDECEC; }
+.db.ok .cyl { stroke: var(--resp); stroke-width: 3; fill: #EAF6EB; }
+.panel rect { fill: #1f2a30; }
+.panel .ttl { fill: #9fd3e6; font-size: 13px; font-weight: 700; letter-spacing: .05em; }
+.panel .t { fill: #f2f2f2; font-size: 14px; }
+.note rect { fill: var(--tint); stroke: var(--teal); stroke-width: 2; }
+.note .ttl { font-size: 17px; font-weight: 700; fill: var(--teal); }
+.note .t { font-size: 15px; }
+.seq-ttl { font-size: 18px; font-weight: 700; }
+.seq-clock { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.seq-actor rect { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2; }
+.seq-actor text { font-size: 14px; font-weight: 700; }
+.lifeline { stroke: #9aa7b0; stroke-width: 2; stroke-dasharray: 5 5; }
+.arr-req { stroke: var(--req); stroke-width: 2.2; }
+.arr-resp { stroke: var(--resp); stroke-width: 2.2; }
+.seq-lbl { font-size: 11.5px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.seq-lbl.resp { fill: var(--resp); }
+.divider { stroke: var(--rule); stroke-width: 2; }
+.big-note .t { font-size: 17px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* ---------- TDD stage ---------- */
+.tdd-box > rect, .tdd-outer > rect { fill: #fff; stroke: #c9d3d9; stroke-width: 1.5; }
+.tdd-box .ttl, .tdd-outer .ttl { font-size: 11px; font-weight: 700; letter-spacing: .06em; fill: var(--muted); }
+.tdd-outer .t { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.tdd-outer.red > rect { fill: #FDECEC; stroke: var(--bad); stroke-width: 2.5; }
+.tdd-outer.red .t { fill: var(--bad); font-weight: 700; }
+.tdd-outer.green > rect { fill: #E8F5E9; stroke: var(--resp); stroke-width: 2.5; }
+.tdd-outer.green .t { fill: var(--resp); font-weight: 700; }
+.tdd-loop { fill: none; stroke: #8a939b; stroke-width: 1.5; }
+.tdd-pill rect { fill: #fff; stroke-width: 2; }
+.tdd-pill text { font-size: 11.5px; font-weight: 700; }
+.tdd-pill.red rect { stroke: var(--bad); } .tdd-pill.red text { fill: var(--bad); }
+.tdd-pill.green rect { stroke: var(--resp); } .tdd-pill.green text { fill: var(--resp); }
+.tdd-pill.refactor rect { stroke: var(--retry); } .tdd-pill.refactor text { fill: var(--retry); }
+.tdd-pill.on text { fill: #fff; }
+.tdd-pill.red.on rect { fill: var(--bad); } .tdd-pill.green.on rect { fill: var(--resp); } .tdd-pill.refactor.on rect { fill: var(--retry); }
+.tdd-list .t { font-size: 12.5px; }
+.tdd-commits .t { font: 11px ui-monospace, Menlo, Consolas, monospace; }
+.tdd-pane > rect:first-child { fill: #fff; stroke: #b7c0c6; stroke-width: 1.5; }
+.tdd-pane .tbar { fill: #eef1f3; }
+.tdd-pane .ttl { font: 700 12px ui-monospace, Menlo, Consolas, monospace; fill: #44505a; }
+.tdd-pane .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #1a1a1a; }
+.tdd-pane.active > rect:first-child { stroke: #B26A00; stroke-width: 3; }
+.tdd-pane.active .tbar { fill: #FFF1D0; }
+.tdd-term > rect { fill: #1f2a30; stroke: #1f2a30; stroke-width: 3; }
+.tdd-term .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #e6edf3; }
+.tdd-term.fail > rect { stroke: var(--bad); } .tdd-term.pass > rect { stroke: var(--resp); } .tdd-term.err > rect { stroke: #B26A00; }
+/* line tags: {add} {del} {dim} {fail} {pass} {err} {now} {done} */
+.ln-add { fill: #1a7f37; font-weight: 700; }
+.ln-del { fill: #cf222e; text-decoration: line-through; }
+.ln-dim { fill: #8a939b; }
+.ln-fail { fill: #cf222e; font-weight: 700; }
+.ln-pass { fill: #1a7f37; font-weight: 700; }
+.ln-err { fill: #9a5b00; font-weight: 700; }
+.ln-now { fill: var(--teal); font-weight: 700; }
+.ln-done { fill: #8a939b; text-decoration: line-through; }
+.tdd-term .ln-fail { fill: #ff7b72; } .tdd-term .ln-pass { fill: #7ee787; } .tdd-term .ln-err { fill: #f0b72f; }
+.tdd-term .ln-dim { fill: #8b949e; }
+/* ---- the middleware stage ---- */
+.mw-box > rect.frame { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2; }
+.mw-box .ttl { font: 700 14px ui-monospace, Menlo, Consolas, monospace; fill: #1a1a1a; }
+.mw-box .t { font-size: 12.5px; fill: var(--muted); }
+.mw-box.ours > rect.frame { fill: #F3EEF9; stroke: var(--retry); }
+.mw-box.client > rect.frame, .mw-box.hook > rect.frame { fill: #fff; stroke: #8a99a3; }
+.mw-box.viewbox > rect.frame { fill: #fff; stroke: #1a1a1a; }
+.mw-box.done > rect.frame { fill: #F2F8F3; stroke: #7FB383; }
+.mw-box.active > rect.frame { fill: #FFF1D0; stroke: #B26A00; stroke-width: 3.5; }
+.mw-box.active .t { fill: #5a3a00; }
+.mw-box.good > rect.frame { fill: #E8F5E9; stroke: var(--resp); stroke-width: 3.5; }
+.mw-box.good .t { fill: #1e4d21; }
+.mw-box.bad > rect.frame { fill: #FDECEC; stroke: var(--bad); stroke-width: 3.5; }
+.mw-box.bad .t { fill: var(--bad); font-weight: 700; }
+.mw-box.skip > rect.frame { fill: #f3f4f5; stroke: #b7c0c6; stroke-dasharray: 5 4; }
+.mw-box.skip .ttl, .mw-box.skip .t { fill: #9aa5ad; }
+.mw-card > rect { fill: #fff; stroke: #c9d3d9; stroke-width: 1.5; }
+.mw-card .ttl { font-size: 11px; font-weight: 700; letter-spacing: .06em; fill: var(--muted); }
+.mw-card .t { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.mw-card .t.prose { font: 13px Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+.mw-card.active > rect { stroke: #B26A00; stroke-width: 3; }
+.mw-card.good > rect { stroke: var(--resp); stroke-width: 3; }
+.mw-card.bad > rect { stroke: var(--bad); stroke-width: 3; }
+.mw-dark > rect { fill: #1f2a30; stroke: #1f2a30; stroke-width: 3; }
+.mw-dark.bad > rect { stroke: var(--bad); } .mw-dark.good > rect { stroke: var(--resp); }
+.mw-dark .ttl { font: 700 11px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .04em; fill: #9fd3e6; }
+.mw-dark .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #e6edf3; }
+.mw-dark .ln-now { fill: #79c0ff; } .mw-dark .ln-fail { fill: #ff7b72; } .mw-dark .ln-pass, .mw-dark .ln-add { fill: #7ee787; }
+.mw-dark .ln-err { fill: #f0b72f; } .mw-dark .ln-dim { fill: #8b949e; }
+.mw-lane { stroke: #c9d3d9; stroke-width: 2; stroke-dasharray: 4 5; }
+.mw-lanelbl { font-size: 11.5px; fill: var(--muted); }
+.mw-mark circle { fill: var(--req); stroke: #fff; stroke-width: 2; }
+.mw-mark text { fill: #fff; font-weight: 700; font-size: 14px; }
+.mw-mark.up circle { fill: var(--resp); }
+.mw-mark.bad circle { fill: var(--bad); }
+/* ---- Module 11: replicas, shards, leases ---- */
+.rs-wire line { stroke: #c9d3d9; stroke-width: 2.5; }
+.rs-wire.on line { stroke: var(--req); stroke-width: 4; }
+.rs-wire.down line { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 6 5; }
+.rs-wire.off line { stroke: #e3e8ec; }
+.rs-db .ttl { font-size: 13px; }
+.rs-db .t { font-size: 11.5px; }
+.db.active .cyl { stroke: #B26A00; stroke-width: 3; fill: #FFF1D0; }
+.db.dim .cyl { stroke: #c9d3d9; } .db.dim .ttl, .db.dim .t { fill: #9aa5ad; }
+.mw-mark.amber circle { fill: #B26A00; } .mw-mark.dim circle { fill: #9aa5ad; }
+/* shard colors: each is also written out in text, never color alone */
+.s0 { --sc: #1C7293; } .s1 { --sc: #6A4C93; } .s2 { --sc: #B26A00; } .s3 { --sc: #2E7D32; }
+.chip rect { fill: #fff; stroke: var(--sc, #9aa5ad); stroke-width: 2.5; }
+.chip .band { fill: var(--sc, #9aa5ad); stroke: none; }
+.chip text { font-size: 13px; } .chip .lbl { font-weight: 700; } .chip .sh { fill: #fff; font: 700 11.5px ui-monospace, Menlo, Consolas, monospace; }
+.chip.moved rect:first-child { stroke-width: 4; stroke-dasharray: 5 3; }
+.chip.moved .mv { fill: var(--bad); font-weight: 700; }
+.chip.kept .mv { fill: var(--muted); }
+.ring-base { fill: none; stroke: #d6dce1; stroke-width: 10; }
+.ring-arc { fill: none; stroke: var(--sc); stroke-width: 10; stroke-linecap: butt; }
+.rpt path { fill: var(--sc); stroke: #fff; stroke-width: 2; }
+.rpt text { font: 700 12px ui-monospace, Menlo, Consolas, monospace; fill: var(--sc); }
+.gdot circle { fill: #fff; stroke: var(--sc); stroke-width: 3; }
+.gdot text { font-size: 11px; font-weight: 700; fill: #1a1a1a; }
+.gdot.moved circle { fill: #FDECEC; stroke-width: 4; }
+.gauge .track { fill: #e3e8ec; } .gauge .bar { fill: var(--teal); }
+.gauge text { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gauge.late .bar { fill: var(--bad); } .gauge.late text { fill: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <p class="kicker">CS 4500 · Module 11 · Distributed Systems Patterns I · Animation</p>
+  <h1>Ownership election: one nightly job, three replicas</h1>
+  <p class="sub">Every night at 02:00, StudyHall archives the meetings that have ended and notifies their members, one email per member per meeting. A runs the job on every replica. B elects one with a Redis lease and survives a crash. C freezes the leader until its lease runs out, and D adds a fencing token. Every line in the log comes from running this code: three Django processes, PostgreSQL 16, Redis 6.2.</p>
+</header>
+<main class="anim">
+  <svg class="stage" viewBox="0 0 1000 680" role="img" aria-label="Animated diagram: three StudyHall replicas, each running a scheduler, on the left; Redis holding the lease, with a bar showing how long until it runs out; a clock; PostgreSQL with the six meetings, whether each is archived, and how many emails it produced; Ana's inbox; the code being run; and the real log. The caption below describes each step."></svg>
+</main>
+<script>
+"use strict";
+/* CS 4500 step-through animation engine.
+   A page calls Anim.start({scenes}). Each scene: {name, intro, init, steps, setup?}.
+   A step is {cap, beats}; a beat is {dur, set: {elementId: {prop: value, ...}}}.
+   Numeric props tween (x, y, s, o, len, w, n); the rest are set at the beat's start
+   (text, title, cls, fmt). Per element, _dur/_delay/_ease override the beat's timing. */
+const Anim = (() => {
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const REDUCE = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const NUMERIC = ["x", "y", "s", "o", "len", "w", "n"];
+  const els = new Map();
+  let state = {};
+  let scenes = [], scene = null, sceneIdx = 0;
+  let cur = 0, animating = null, token = 0, playing = false, speed = 1;
+  let svg, dyn, ui = {};
+
+  // ---------- helpers for pages ----------
+  const b = (dur, set) => ({ dur, set });
+  const show = (...ids) => Object.fromEntries(ids.map((id) => [id, { o: 1 }]));
+  function node(tag, attrs, parent, text) {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    (parent || dyn).appendChild(e);
+    return e;
+  }
+
+  // ---------- element registry ----------
+  function linesOf(t) {
+    const spans = t.querySelectorAll("tspan");
+    return spans.length ? [...spans].map((s) => s.textContent).join("\n") : t.textContent;
+  }
+  function register(el) {
+    const d = el.dataset;
+    const base = {
+      x: +(d.x || 0), y: +(d.y || 0), s: 1, o: d.o !== undefined ? +d.o : 0,
+      len: d.len !== undefined ? +d.len : 1, w: +(d.w || 0), n: +(d.n || 0), cls: "",
+    };
+    const t = el.querySelector(".t") || (el.tagName === "text" ? el : null);
+    if (t) base.text = linesOf(t);
+    const ttl = el.querySelector(".ttl");
+    if (ttl) base.title = ttl.textContent;
+    const num = el.querySelector(".num");
+    if (num) { base.fmt = num.dataset.fmt || "{n}"; base.dec = +(num.dataset.dec || 0); }
+    if (el.tagName === "line") {
+      el._full = ["x1", "y1", "x2", "y2"].map((a) => +el.getAttribute(a));
+    }
+    el._baseClass = el.getAttribute("class") || "";
+    els.set(el.id, { el, base });
+  }
+  function setText(t, str) {
+    while (t.firstChild) t.removeChild(t.firstChild);
+    const x = t.getAttribute("x") || 0;
+    String(str).split("\n").forEach((line, i) => {
+      const s = document.createElementNS(SVGNS, "tspan");
+      s.setAttribute("x", x);
+      if (i) s.setAttribute("dy", t.dataset.lh || "1.35em");
+      // A line may start with a style tag such as {add} or {fail}; it becomes the tspan's class (ln-add, ln-fail).
+      const m = /^\{([a-z]+)\}/.exec(line);
+      if (m) { s.setAttribute("class", "ln-" + m[1]); line = line.slice(m[0].length); }
+      s.textContent = line === "" ? " " : line;
+      t.appendChild(s);
+    });
+  }
+  function render(id) {
+    const rec = els.get(id), p = state[id];
+    if (!rec || !p) return;
+    const el = rec.el;
+    if (el.tagName === "line") {
+      const [x1, y1, x2, y2] = el._full;
+      el.setAttribute("x2", x1 + (x2 - x1) * p.len);
+      el.setAttribute("y2", y1 + (y2 - y1) * p.len);
+    } else {
+      el.setAttribute("transform", `translate(${p.x} ${p.y})` + (p.s !== 1 ? ` scale(${p.s})` : ""));
+    }
+    el.style.opacity = Math.max(0, Math.min(1, p.o));
+    el.style.visibility = p.o <= 0.001 ? "hidden" : "visible";
+    el.setAttribute("class", (rec.el._baseClass + " " + (p.cls || "")).trim());
+    if (p.text !== undefined && el._shown !== p.text) {
+      const t = el.querySelector(".t") || (el.tagName === "text" ? el : null);
+      if (t) setText(t, p.text);
+      el._shown = p.text;
+    }
+    if (p.title !== undefined) {
+      const ttl = el.querySelector(".ttl");
+      if (ttl && ttl.textContent !== p.title) ttl.textContent = p.title;
+    }
+    const num = el.querySelector(".num");
+    if (num) num.textContent = p.fmt.replace("{n}", p.n.toFixed(p.dec));
+    const bar = el.querySelector(".bar");
+    if (bar) bar.setAttribute("width", Math.max(0, p.w));
+  }
+  function renderAll() { for (const id of els.keys()) render(id); }
+  function ensure(id) {
+    if (!els.has(id)) throw new Error("Animation: no element with id " + id);
+  }
+  function applyFinal(set) {
+    for (const id in set) {
+      ensure(id);
+      for (const k in set[id]) if (k[0] !== "_") state[id][k] = set[id][k];
+    }
+  }
+  function reset() {
+    state = {};
+    for (const [id, { base }] of els) state[id] = { ...base };
+    applyFinal(scene.init || {});
+  }
+
+  // ---------- tweening ----------
+  const ease = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
+  function runBeat(beat, tok) {
+    const set = beat.set || {};
+    const tracks = [];
+    let total = REDUCE ? 0 : (beat.dur || 0) / speed;
+    for (const id in set) {
+      ensure(id);
+      const p = set[id];
+      const dur = REDUCE ? 0 : (p._dur !== undefined ? p._dur : beat.dur || 0) / speed;
+      const delay = REDUCE ? 0 : (p._delay || 0) / speed;
+      const lin = (p._ease || beat.ease) === "linear";
+      const tr = { id, dur, delay, lin, from: {}, to: {}, started: false, discrete: {} };
+      for (const k in p) {
+        if (k[0] === "_") continue;
+        if (NUMERIC.includes(k)) { tr.to[k] = p[k]; } else { tr.discrete[k] = p[k]; }
+      }
+      total = Math.max(total, delay + dur);
+      tracks.push(tr);
+    }
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      const frame = (now) => {
+        if (tok !== token) return resolve(false);
+        const t = now - t0;
+        for (const tr of tracks) {
+          if (t < tr.delay) continue;
+          if (!tr.started) {
+            tr.started = true;
+            Object.assign(state[tr.id], tr.discrete);
+            for (const k in tr.to) tr.from[k] = state[tr.id][k];
+          }
+          let u = tr.dur <= 0 ? 1 : Math.min(1, (t - tr.delay) / tr.dur);
+          u = tr.lin ? u : ease(u);
+          for (const k in tr.to) state[tr.id][k] = tr.from[k] + (tr.to[k] - tr.from[k]) * u;
+          render(tr.id);
+        }
+        if (t < total) requestAnimationFrame(frame); else resolve(true);
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
+  // ---------- navigation ----------
+  function caption(text) { ui.caption.textContent = text; }
+  function updateUI() {
+    const n = scene.steps.length;
+    const shown = animating !== null ? animating + 1 : cur;
+    ui.stepnum.textContent = `Step ${shown} of ${n}`;
+    ui.back.disabled = shown === 0;
+    ui.next.disabled = cur >= n && animating === null;
+    ui.play.textContent = playing ? "❚❚ Pause" : "▶ Play all";
+    ui.play.setAttribute("aria-pressed", playing ? "true" : "false");
+  }
+  function goTo(k) {
+    token++;
+    animating = null;
+    k = Math.max(0, Math.min(scene.steps.length, k));
+    reset();
+    for (let i = 0; i < k; i++) for (const beat of scene.steps[i].beats) applyFinal(beat.set || {});
+    renderAll();
+    cur = k;
+    caption(k === 0 ? scene.intro : scene.steps[k - 1].cap);
+    updateUI();
+  }
+  async function next() {
+    if (animating !== null) { goTo(animating + 1); return true; }
+    if (cur >= scene.steps.length) return false;
+    const k = cur, tok = ++token;
+    animating = k;
+    caption(scene.steps[k].cap);
+    updateUI();
+    for (const beat of scene.steps[k].beats) {
+      if (!(await runBeat(beat, tok))) return false;
+    }
+    if (tok !== token) return false;
+    animating = null;
+    cur = k + 1;
+    updateUI();
+    return true;
+  }
+  function back() {
+    stop();
+    goTo(animating !== null ? animating : cur - 1);
+  }
+  function stop() { playing = false; if (scene) updateUI(); }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function play() {
+    if (playing) { stop(); return; }
+    if (cur >= scene.steps.length) goTo(0);
+    playing = true;
+    updateUI();
+    while (playing && cur < scene.steps.length) {
+      const before = sceneIdx;
+      const ok = await next();
+      if (!ok || !playing || before !== sceneIdx) break;
+      const cap = scene.steps[cur - 1].cap;
+      const read = REDUCE ? 4000 : 1800 + cap.length * 38;
+      const t0 = performance.now();
+      while (playing && performance.now() - t0 < read / speed && cur < scene.steps.length) await sleep(100);
+    }
+    playing = false;
+    updateUI();
+  }
+  function setScene(i) {
+    stop();
+    token++;
+    sceneIdx = i;
+    scene = scenes[i];
+    for (const e of dyn.querySelectorAll("[data-a]")) els.delete(e.id);
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    if (scene.setup) scene.setup();
+    for (const e of dyn.querySelectorAll("[data-a]")) register(e);
+    ui.tabs.querySelectorAll("button").forEach((btn, j) => {
+      btn.setAttribute("aria-selected", j === i ? "true" : "false");
+      btn.tabIndex = j === i ? 0 : -1;
+    });
+    goTo(0);
+  }
+
+  // ---------- page chrome ----------
+  function buildUI(root) {
+    const html = `
+      <div class="tabs" role="tablist" aria-label="Scenarios"></div>
+      <div class="controls">
+        <button type="button" data-act="restart" title="Restart (Home)">⏮ Restart</button>
+        <button type="button" data-act="back" title="Back (←)">◀ Back</button>
+        <button type="button" data-act="next" class="primary" title="Next (→ or Space)">Next ▶</button>
+        <button type="button" data-act="play" title="Play all (P)" aria-pressed="false">▶ Play all</button>
+        <label>Speed <select data-act="speed">
+          <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+          <option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+        <span class="stepnum" aria-live="off"></span>
+      </div>`;
+    root.insertAdjacentHTML("afterbegin", html);
+    root.insertAdjacentHTML("beforeend",
+      `<p class="caption" role="status" aria-live="polite"></p>
+       <p class="keys">Keyboard: <kbd>→</kbd> or <kbd>Space</kbd> next, <kbd>←</kbd> back, <kbd>Home</kbd> restart, <kbd>P</kbd> play/pause.</p>
+       <details class="transcript"><summary>Text version (every step of every scenario)</summary><div></div></details>`);
+    ui.tabs = root.querySelector(".tabs");
+    ui.caption = root.querySelector(".caption");
+    ui.stepnum = root.querySelector(".stepnum");
+    ui.back = root.querySelector('[data-act="back"]');
+    ui.next = root.querySelector('[data-act="next"]');
+    ui.play = root.querySelector('[data-act="play"]');
+    root.querySelector('[data-act="restart"]').onclick = () => { stop(); goTo(0); };
+    ui.back.onclick = back;
+    ui.next.onclick = () => { stop(); next(); };
+    ui.play.onclick = play;
+    root.querySelector('[data-act="speed"]').onchange = (e) => { speed = +e.target.value; };
+    scenes.forEach((sc, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.textContent = sc.name;
+      btn.onclick = () => setScene(i);
+      ui.tabs.appendChild(btn);
+    });
+    if (scenes.length < 2) ui.tabs.hidden = true;
+    const tr = root.querySelector(".transcript div");
+    for (const sc of scenes) {
+      if (scenes.length > 1) { const h = document.createElement("h3"); h.textContent = sc.name; tr.appendChild(h); }
+      const p = document.createElement("p"); p.textContent = sc.intro; tr.appendChild(p);
+      const ol = document.createElement("ol");
+      for (const st of sc.steps) { const li = document.createElement("li"); li.textContent = st.cap; ol.appendChild(li); }
+      tr.appendChild(ol);
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.target.closest && e.target.closest("select, input, textarea, summary")) return;
+      if (e.key === "ArrowRight" || (e.key === " " && !e.target.closest("button"))) { e.preventDefault(); stop(); next(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
+      else if (e.key === "Home") { e.preventDefault(); stop(); goTo(0); }
+      else if (e.key === "p" || e.key === "P") { play(); }
+      else if (e.target.getAttribute && e.target.getAttribute("role") === "tab" && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const j = (sceneIdx + (e.key === "ArrowDown" ? 1 : scenes.length - 1)) % scenes.length;
+        setScene(j); ui.tabs.children[j].focus();
+      }
+    });
+  }
+
+  function start(opts) {
+    scenes = opts.scenes;
+    svg = document.querySelector("svg.stage");
+    if (opts.stage === "packet") svg.insertAdjacentHTML("afterbegin", packetStage());
+    if (opts.stage === "tdd") svg.insertAdjacentHTML("afterbegin", tddStage(!!opts.outer));
+    if (opts.stage === "mw") svg.insertAdjacentHTML("afterbegin", mwStage());
+    dyn = svg.querySelector("#dyn") || node("g", { id: "dyn" }, svg);
+    for (const e of svg.querySelectorAll("[data-a]")) register(e);
+    buildUI(document.querySelector(".anim"));
+    const want = new URLSearchParams(location.search).get("scene");
+    const idx = scenes.findIndex((s) => s.key === want);
+    setScene(idx >= 0 ? idx : 0);
+    const step = parseInt(new URLSearchParams(location.search).get("step"), 10);
+    if (step > 0) goTo(step);
+  }
+
+  // ---------- the standard client / network / server stage ----------
+  // Lanes: requests travel at y=137 (x from L to R), responses at y=203 (x from R to L).
+  const L = 228, R = 562, MID = 395, REQY = 137, RESPY = 203;
+  function packetStage() {
+    let s = `
+    <defs>
+      <marker id="ah-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1C7293"/></marker>
+      <marker id="ah-resp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2E7D32"/></marker>
+    </defs>
+    <g id="clock" data-a class="clock"><text class="num" x="500" y="56" text-anchor="middle" data-fmt="elapsed: {n} ms"></text></g>
+    <g id="net" data-a>
+      <line x1="220" y1="195" x2="780" y2="195" class="wire"/>
+      <circle cx="330" cy="195" r="7" class="router"/><circle cx="500" cy="195" r="7" class="router"/><circle cx="670" cy="195" r="7" class="router"/>
+      <text class="t netlabel" x="500" y="110" text-anchor="middle">the network: Wi‑Fi, ISP, routers, proxies</text>
+    </g>
+    <g id="client" data-a>
+      <rect class="node" x="30" y="120" width="190" height="150" rx="12"/>
+      <text class="nodettl" x="125" y="150" text-anchor="middle">Client</text>
+      <text class="t nodesub" x="125" y="172" text-anchor="middle">browser or app</text>
+    </g>
+    <g id="cstat" data-a><text class="t stat" x="125" y="207" text-anchor="middle"></text></g>
+    <g id="server" data-a>
+      <rect class="node" x="780" y="120" width="190" height="150" rx="12"/>
+      <text class="nodettl" x="875" y="150" text-anchor="middle">Server</text>
+      <text class="t nodesub" x="875" y="172" text-anchor="middle">Django app</text>
+    </g>
+    <g id="sstat" data-a><text class="t stat" x="875" y="207" text-anchor="middle"></text></g>
+    <g id="timer" data-a class="timer">
+      <text class="num" x="30" y="300" data-fmt="waiting: {n} s" data-dec="1"></text>
+      <rect class="track" x="30" y="308" width="190" height="10" rx="5"/>
+      <rect class="bar" x="30" y="308" width="0" height="10" rx="5"/>
+      <line class="tick" x1="220" y1="302" x2="220" y2="324"/>
+      <text class="ticklbl" x="220" y="338" text-anchor="end">timeout</text>
+    </g>
+    <g id="cbub" data-a class="bubble">
+      <path d="M30 352 H62 L72 340 L82 352 H240 a10 10 0 0 1 10 10 V420 a10 10 0 0 1 -10 10 H30 a10 10 0 0 1 -10 -10 V362 a10 10 0 0 1 10 -10z"/>
+      <text class="t" x="32" y="374"></text>
+    </g>
+    <g id="db" data-a class="db">
+      <path class="cyl" d="M790 300 a85 12 0 0 0 170 0 a85 12 0 0 0 -170 0 V412 a85 12 0 0 0 170 0 V300"/>
+      <text class="ttl" x="875" y="334" text-anchor="middle">orders table</text>
+      <text class="t mono" x="800" y="358">(no orders)</text>
+    </g>
+    <g id="panel" data-a class="panel">
+      <rect x="265" y="290" width="500" height="222" rx="8"/>
+      <text class="ttl" x="280" y="313"></text>
+      <text class="t mono" x="280" y="340" data-lh="1.4em"></text>
+    </g>
+    <g id="note" data-a class="note">
+      <rect x="265" y="290" width="500" height="222" rx="8"/>
+      <text class="ttl" x="280" y="316"></text>
+      <text class="t" x="280" y="346" data-lh="1.5em"></text>
+    </g>`;
+    for (let i = 1; i <= 6; i++) {
+      s += `<g id="p${i}" data-a class="pkt"><rect width="210" height="52" rx="8"/><text class="t" x="11" y="21"></text></g>`;
+    }
+    for (let i = 1; i <= 2; i++) {
+      s += `<g id="x${i}" data-a class="xmark"><circle r="19"/><path d="M-8 -8L8 8M8 -8L-8 8"/><text y="38" text-anchor="middle">lost</text></g>`;
+    }
+    return s;
+  }
+
+
+  // ---------- the TDD stage: test list, cycle, commits | test file, code file, terminal ----------
+  // Ids: outer (only with opts.outer), cycle, cycR, cycG, cycF, list, commits, tpane, cpane, term.
+  function tddStage(outer) {
+    const top = outer ? 88 : 10;
+    let s = "";
+    if (outer) {
+      s += `<g id="outer" data-a data-o="1" class="tdd-outer"><rect x="10" y="10" width="200" height="70" rx="8"/>
+        <text class="ttl" x="22" y="30">OUTER LOOP · HTTP test</text><text class="t" x="22" y="52" data-lh="1.3em"></text></g>`;
+    }
+    s += `<g id="cycle" data-a data-o="1" class="tdd-box"><rect x="10" y="${top}" width="200" height="160" rx="8"/>
+      <text class="ttl" x="22" y="${top + 20}">${outer ? "INNER LOOP · unit tests" : "THE CYCLE"}</text>
+      <path class="tdd-loop" d="M184 ${top + 136} C204 ${top + 136} 204 ${top + 48} 184 ${top + 48}" marker-end="url(#tdd-ah)"/></g>
+      <defs><marker id="tdd-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a939b"/></marker></defs>`;
+    [["cycR", "red", "RED: a failing test"], ["cycG", "green", "GREEN: just enough code"], ["cycF", "refactor", "REFACTOR: clean up"]].forEach(([id, c, label], i) => {
+      const y = top + 32 + i * 42;
+      s += `<g id="${id}" data-a data-o="1" class="tdd-pill ${c}"><rect x="22" y="${y}" width="160" height="32" rx="16"/>
+        <text x="102" y="${y + 21}" text-anchor="middle">${label}</text></g>`;
+    });
+    const ly = top + 168, lh = 440 - ly;
+    s += `<g id="list" data-a data-o="1" class="tdd-box tdd-list"><rect x="10" y="${ly}" width="200" height="${lh}" rx="8"/>
+        <text class="ttl" x="22" y="${ly + 20}">TEST LIST</text><text class="t" x="22" y="${ly + 42}" data-lh="1.45em"></text></g>
+      <g id="commits" data-a data-o="1" class="tdd-box tdd-commits"><rect x="10" y="448" width="200" height="184" rx="8"/>
+        <text class="ttl" x="22" y="468">COMMITS (git log)</text><text class="t" x="22" y="488" data-lh="1.32em"></text></g>
+      <g id="tpane" data-a data-o="1" class="tdd-pane"><rect x="220" y="10" width="770" height="252" rx="8"/>
+        <rect class="tbar" x="220" y="10" width="770" height="24" rx="8"/><text class="ttl" x="234" y="27"></text>
+        <text class="t" x="234" y="54" data-lh="1.3em"></text></g>
+      <g id="cpane" data-a data-o="1" class="tdd-pane"><rect x="220" y="270" width="770" height="262" rx="8"/>
+        <rect class="tbar" x="220" y="270" width="770" height="24" rx="8"/><text class="ttl" x="234" y="287"></text>
+        <text class="t" x="234" y="314" data-lh="1.3em"></text></g>
+      <g id="term" data-a data-o="1" class="tdd-term"><rect x="220" y="540" width="770" height="92" rx="8"/>
+        <text class="t" x="234" y="560" data-lh="1.3em"></text></g>`;
+    return s;
+  }
+
+  // ---------- the middleware stage: a Django MIDDLEWARE stack, top to bottom ----------
+  // Static ids: client, pv (process_view hooks), view, req, resp (left cards), cfg (dark), info (right card),
+  // code (dark, bottom). Per scene, mwLayers(names) gives layer boxes L0..Ln-1 and the markers dn (request, left
+  // lane) and up (response, right lane); insert it into the scene's dynamic layer in setup().
+  const MW = { dnx: 281, upx: 659, top: 31, y: (i) => 66 + i * 54 + 22, pv: 360, view: 416 };
+  function mwBox(id, y, ttl, extra = "") {
+    return `<g id="${id}" data-a data-o="1" class="mw-box ${extra}"><rect class="frame" x="298" y="${y}" width="344" height="44" rx="8"/>
+      <text class="ttl" x="310" y="${y + 18}">${ttl}</text><text class="t" x="310" y="${y + 36}"></text></g>`;
+  }
+  function mwStage() {
+    return `
+    <line class="mw-lane" x1="${MW.dnx}" y1="${MW.top}" x2="${MW.dnx}" y2="${MW.view}"/>
+    <line class="mw-lane" x1="${MW.upx}" y1="${MW.top}" x2="${MW.upx}" y2="${MW.view}"/>
+    <text class="mw-lanelbl" x="${MW.dnx}" y="448" text-anchor="middle">request ↓</text>
+    <text class="mw-lanelbl" x="${MW.upx}" y="448" text-anchor="middle">response ↑</text>
+    ${mwBox("client", 8, "Ana’s browser", "client")}
+    ${mwBox("pv", 338, "URL resolver, then process_view hooks", "hook")}
+    ${mwBox("view", 394, "view: join_group", "viewbox")}
+    <g id="req" data-a data-o="1" class="mw-card"><rect x="8" y="8" width="254" height="214" rx="8"/>
+      <text class="ttl" x="20" y="28">THE REQUEST</text><text class="t" x="20" y="50" data-lh="1.32em"></text></g>
+    <g id="resp" data-a data-o="1" class="mw-card"><rect x="8" y="230" width="254" height="208" rx="8"/>
+      <text class="ttl" x="20" y="250">THE RESPONSE</text><text class="t" x="20" y="272" data-lh="1.32em"></text></g>
+    <g id="cfg" data-a data-o="1" class="mw-dark"><rect x="676" y="8" width="316" height="214" rx="8"/>
+      <text class="ttl" x="690" y="28">settings.py</text><text class="t" x="690" y="52" data-lh="1.32em"></text></g>
+    <g id="info" data-a data-o="1" class="mw-card"><rect x="676" y="230" width="316" height="208" rx="8"/>
+      <text class="ttl" x="688" y="250"></text><text class="t prose" x="688" y="272" data-lh="1.35em"></text></g>
+    <g id="code" data-a data-o="1" class="mw-dark"><rect x="8" y="458" width="984" height="216" rx="8"/>
+      <text class="ttl" x="22" y="478"></text><text class="t" x="22" y="500" data-lh="1.3em"></text></g>`;
+  }
+  function mwLayers(names) {
+    let s = names.map(([name, extra], i) => mwBox("L" + i, 66 + i * 54, name, extra || "")).join("");
+    s += `<g id="dn" data-a class="mw-mark"><circle r="11"/><text y="5" text-anchor="middle">↓</text></g>
+      <g id="up" data-a class="mw-mark up"><circle r="11"/><text y="5" text-anchor="middle">↑</text></g>`;
+    return s;
+  }
+
+  // ---------- building blocks for pages that draw their own stage (Module 11) ----------
+  // panel(kind, id, x, y, w, h, title, opts): kind "box" (teal node; cls active/good/bad/skip/done),
+  // "card" (white; opts.prose for proportional text), or "dark" (code or a log). Text goes in .t.
+  function panel(kind, id, x, y, w, h, ttl, o = {}) {
+    const cls = { box: "mw-box", card: "mw-card", dark: "mw-dark" }[kind] + (o.cls ? " " + o.cls : "");
+    const ty = y + (o.ttlY || 18), tx = x + (o.pad || 12);
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="${cls}">
+      <rect${kind === "box" ? ' class="frame"' : ""} x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>
+      <text class="ttl" x="${tx}" y="${ty}">${ttl}</text>
+      <text class="t${o.prose ? " prose" : ""}" x="${tx}" y="${ty + (o.gap || 19)}" data-lh="${o.lh || "1.32em"}"></text></g>`;
+  }
+  // A database drawn as a cylinder; title above the rows.
+  function cyl(id, x, y, w, h, ttl, o = {}) {
+    const rx = w / 2, ry = 10;
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="db rs-db${o.cls ? " " + o.cls : ""}">
+      <path class="cyl" d="M${x} ${y + ry} a${rx} ${ry} 0 0 0 ${w} 0 a${rx} ${ry} 0 0 0 ${-w} 0 V${y + h - ry} a${rx} ${ry} 0 0 0 ${w} 0 V${y + ry}"/>
+      <text class="ttl" x="${x + rx}" y="${y + ry + 22}" text-anchor="middle">${ttl}</text>
+      <text class="t mono" x="${x + 12}" y="${y + ry + 42}" data-lh="1.3em"></text></g>`;
+  }
+  // A marker that moves (a request, a response); place it with {x, y, o}.
+  const mark = (id, label, cls = "") =>
+    `<g id="${id}" data-a class="mw-mark ${cls}"><circle r="11"/><text y="5" text-anchor="middle">${label}</text></g>`;
+  // A connection whose state is a class: on (in use), down (dashed red), off (faded).
+  const wire = (id, x1, y1, x2, y2) =>
+    `<g id="${id}" data-a data-o="1" class="rs-wire"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/></g>`;
+
+  return { start, b, show, node, packetStage, L, R, MID, REQY, RESPY, MW, mwLayers, panel, cyl, mark, wire };
+})();
+</script>
+<script>
+const { b, panel, cyl } = Anim;
+// combine beat sets; when two sets name the same element, their properties combine
+const merge = (...sets) => { const o = {}; for (const s of sets) for (const k in s) o[k] = { ...(o[k] || {}), ...s[k] }; return o; };
+
+// ---------- the stage ----------
+const STAGE = panel("box", "r1", 8, 14, 260, 74, "web1 · scheduler") + panel("box", "r2", 8, 98, 260, 74, "web2 · scheduler") +
+  panel("box", "r3", 8, 182, 260, 74, "web3 · scheduler") +
+  panel("card", "redis", 286, 14, 336, 128, "REDIS") +
+  `<g id="lease" data-a data-o="0" class="gauge"><text class="num" x="298" y="112" data-fmt="lease runs out in {n} s" data-dec="1"></text>
+     <rect class="track" x="298" y="120" width="312" height="10" rx="5"/><rect class="bar" x="298" y="120" width="0" height="10" rx="5"/></g>` +
+  `<g id="clock" data-a data-o="1" class="clock"><text class="num" x="454" y="200" text-anchor="middle" data-fmt="t = {n} s" data-dec="1"></text></g>
+   <text x="454" y="224" text-anchor="middle" style="font-size:12px;fill:#55606a">seconds after 02:00, from the real run</text>` +
+  cyl("db", 640, 14, 352, 242, "PostgreSQL: meetings") +
+  panel("card", "inbox", 8, 270, 400, 170, "ANA’S INBOX (she's in groups 7 and 31)") +
+  panel("dark", "code", 420, 270, 572, 170, "") + panel("dark", "log", 8, 452, 984, 220, "");
+const LEASE_W = 312 / 20;
+const lease = (n, cls = "") => ({ lease: { o: 1, n, w: n * LEASE_W, cls } });
+const clock = (n, ms = 500) => ({ clock: { n, _dur: ms, _ease: "linear" } });
+const R = (i, cls, text) => ({ ["r" + i]: { cls, text } });
+const WINDOW = 12;   // the log panel shows the newest 12 lines
+const log = (lines, n, cls = "", fresh = 0) => ({ log: { title: "THE REAL RUN", cls, text: lines.slice(0, n)
+  .map((l, i) => (i >= n - fresh && l[0] !== "{" ? "{now}" : "") + l).slice(-WINDOW).join("\n") } });
+
+// ---------- the database and the inbox ----------
+const MEET = [[1, "Quiz 3 review", 3], [2, "Lab 5 help", 2], [3, "Project sync", 2], [4, "Midterm prep", 3], [5, "Lab 6 help", 2], [6, "Demo dry run", 2]];
+// writes: {meeting id: times written}; hl: id being written; fence: the stored token
+function db(writes, hl, fence) {
+  const rows = MEET.map(([id, title, members]) => {
+    const w = writes[id] || 0, emails = w * members;
+    const tag = w > 1 ? "{fail}" : id === hl ? "{now}" : "";
+    return `${tag}${id}  ${title.padEnd(13)} ${w ? "archived" : "-       "}  ${String(emails).padStart(2)} email${emails === 1 ? "" : "s"}`;
+  });
+  const total = MEET.reduce((s, [id, , m]) => s + (writes[id] || 0) * m, 0);
+  return ["id title         state      notified"].concat(rows).concat(["", `${total} notification rows (14 if each once)`])
+    .concat(fence !== undefined ? [`fence: archive = ${fence}`] : []).join("\n");
+}
+const ANA = [[1, "Quiz 3 review"], [3, "Project sync"], [4, "Midterm prep"], [6, "Demo dry run"]];
+function inbox(writes) {
+  const lines = ANA.filter(([id]) => writes[id]).map(([id, t]) =>
+    `${writes[id] > 1 ? "{fail}" : ""}“${t}” was archived${writes[id] > 1 ? `   ×${writes[id]}` : ""}`);
+  return lines.length ? lines.join("\n") : "(nothing yet)";
+}
+const state = (writes, hl, fence) => ({ db: { text: db(writes, hl, fence) }, inbox: { text: inbox(writes) } });
+const upto = (n, times = 1) => Object.fromEntries(MEET.filter(([id]) => id <= n).map(([id]) => [id, times]));
+
+// ---------- the code ----------
+const JOB = `todo = list(Meeting.objects.filter(
+    ends_at__lt=timezone.now(), archived=False).order_by("id"))
+for meeting in todo:
+    if not still_leader():
+        return                           # lost the lease: stop
+    time.sleep(SEND_SECONDS)             # build the summary, ...
+    archive_meeting(meeting, me, token)  # one transaction: notify, archive`;
+const LEASE_CODE = `LEASE_MS = 20000   # gone 20 s after the last SET or renewal
+RENEW_S = 5        # the holder renews every 5 s
+RETRY_S = 5        # the others try again every 5 s
+
+while True:
+    got = r.set("lease:archive", name, nx=True, px=LEASE_MS)
+    if got:
+        break
+    time.sleep(RETRY_S)`;
+const FENCE_CODE = (hl) => `def archive_meeting(meeting, me, token=None):
+    with transaction.atomic():
+${hl ? "{now}" : ""}        if token is not None:                     # fencing (scenario D)
+${hl ? "{now}" : ""}            fence = Fence.objects.select_for_update().get(job="archive")
+${hl ? "{fail}" : ""}            if token < fence.token:
+${hl ? "{fail}" : ""}                raise Fenced(f"token {token} < {fence.token}")
+            fence.token = token
+            fence.save()
+        ...  # one Notification row per member, then archived = True`;
+const code = (title, text, cls = "") => ({ code: { title, text, cls } });
+
+// ---------- A: no election ----------
+const RUN_A = [
+  "{dim}# run_election.py, A: three schedulers, no election",
+  "0.2s web2: 02:00: runs the nightly job",
+  "0.2s web2: 6 meetings to archive: [1, 2, 3, 4, 5, 6]",
+  "0.2s web3: 02:00: runs the nightly job",
+  "0.2s web3: 6 meetings to archive: [1, 2, 3, 4, 5, 6]",
+  "0.3s web1: 02:00: runs the nightly job",
+  "0.3s web1: 6 meetings to archive: [1, 2, 3, 4, 5, 6]",
+  "2.2s web2: archived meeting 1",
+  "2.2s web3: archived meeting 1",
+  "2.3s web1: archived meeting 1",
+  "{dim}# … meetings 2 to 5, each archived by all three",
+  "12.3s web1: archived meeting 6",
+  "12.3s web2: archived meeting 6",
+  "12.3s web3: archived meeting 6",
+  "{fail}notifications: 42 for 14 (member, meeting) pairs; duplicates: [(('ana', 1), 3), (('ana', 3), 3), ...]",
+  "by writer: {'web2': 14, 'web1': 14, 'web3': 14}",
+];
+const sceneA = {
+  key: "none",
+  name: "A. No election",
+  intro: "Scenario A: StudyHall runs as three replicas, and each one has the same scheduler, so at 02:00 each one starts the nightly job. Six meetings have ended. Their groups have 3, 2 or 2 members, so done once, the job writes 14 notifications.",
+  setup: () => document.querySelector("#dyn").insertAdjacentHTML("beforeend", STAGE),
+  init: merge(R(1, "", "waiting for 02:00"), R(2, "", "waiting for 02:00"), R(3, "", "waiting for 02:00"),
+    { redis: { cls: "skip", text: "(not used: no election)" }, clock: { n: 0 } }, state({}),
+    code("studyhall/archive.py (excerpt): the nightly job", JOB), log(RUN_A, 1)),
+  steps: [
+    { cap: "02:00. All three schedulers start archive_past_meetings at the same moment, and each one reads the same list: six meetings, none archived yet.",
+      beats: [b(500, merge(clock(0.3), R(1, "active", "runs the job: meetings [1 … 6]"), R(2, "active", "runs the job: meetings [1 … 6]"),
+                R(3, "active", "runs the job: meetings [1 … 6]"), log(RUN_A, 7, "", 6)))] },
+    { cap: "Two seconds later, all three archive meeting 1. Each writes its own notification for each of the 3 members, so Ana gets the “Quiz 3 review” email three times.",
+      beats: [b(600, merge(clock(2.3, 600), state({ 1: 3 }, 1), log(RUN_A, 10, "", 3)))] },
+    { cap: "The same happens for every meeting. By 12.3 s, all three replicas are done: every member got every email three times.",
+      beats: [b(1500, merge(clock(12.3, 1500), state(upto(6, 3)), log(RUN_A, 14, "", 4)))] },
+    { cap: "The real totals: 42 notification rows for 14 (member, meeting) pairs, 14 written by each replica. Setting archived = True three times is harmless; sending the email three times isn't. For this job, running on every replica is wrong, not just wasteful.",
+      beats: [b(400, merge(R(1, "bad", "sent 14 notifications"), R(2, "bad", "sent 14 notifications"), R(3, "bad", "sent 14 notifications"),
+                { db: { cls: "alert" }, inbox: { cls: "bad" } }, log(RUN_A, 16, "bad", 2)))] },
+    { cap: "Exactly one replica should act, and if it dies, another should take over. That is ownership election, and scenario B builds it from a Redis lease.",
+      beats: [b(300, {})] },
+  ],
+};
+
+// ---------- B: a lease, and a crash ----------
+const RUN_B = [
+  "{dim}# run_election.py, B: a lease; web1 crashes partway",
+  "0.2s web1: SET lease:archive web1 NX PX 20000 -> OK",
+  "0.2s web1: 6 meetings to archive: [1, 2, 3, 4, 5, 6]",
+  "0.3s web2: SET lease:archive web2 NX PX 20000 -> (nil)",
+  "0.3s web3: SET lease:archive web3 NX PX 20000 -> (nil)",
+  "2.2s web1: archived meeting 1",
+  "4.2s web1: archived meeting 2",
+  "{fail}# SIGKILL to web1 (what cs4500-sys kill web1 does), after it archived meeting 2",
+  "{dim}# 5.3s, 10.3s, 15.3s: web2 and web3 send the same SET and get (nil)",
+  "20.3s web2: SET lease:archive web2 NX PX 20000 -> OK",
+  "20.3s web2: 4 meetings to archive: [3, 4, 5, 6]",
+  "20.3s web3: SET lease:archive web3 NX PX 20000 -> (nil)",
+  "22.3s web2: archived meeting 3",
+  "24.4s web2: archived meeting 4",
+  "25.3s web2: renewed the lease (PEXPIRE 20000)",
+  "26.4s web2: archived meeting 5",
+  "28.4s web2: archived meeting 6",
+  "28.4s web2: released the lease",
+  "30.4s web3: SET lease:archive web3 NX PX 20000 -> OK",
+  "30.4s web3: 0 meetings to archive: []",
+  "{pass}notifications: 14 for 14 (member, meeting) pairs; duplicates: []",
+  "by writer: {'web2': 9, 'web1': 5}",
+];
+const sceneB = {
+  key: "lease",
+  name: "B. A lease, and a crash",
+  intro: "Scenario B: before running the job, each scheduler tries to take a lease in Redis with SET lease:archive <name> NX PX 20000. NX means “only if the key doesn't exist”, and PX 20000 means Redis deletes the key after 20 seconds unless the holder renews it.",
+  setup: () => document.querySelector("#dyn").insertAdjacentHTML("beforeend", STAGE),
+  init: merge(R(1, "", "waiting for 02:00"), R(2, "", "waiting for 02:00"), R(3, "", "waiting for 02:00"),
+    { redis: { cls: "", text: "(no lease)" }, clock: { n: 0 } }, state({}),
+    code("studyhall/management/commands/run_scheduler.py (excerpt)", LEASE_CODE), log(RUN_B, 1)),
+  steps: [
+    { cap: "All three send SET … NX at 02:00. Redis runs one command at a time, so exactly one SET finds no key: web1's. It gets OK and becomes the leader; web2 and web3 get (nil) and wait, trying again every 5 seconds.",
+      beats: [b(600, merge(clock(0.3), R(1, "good", "leader: holds the lease"), R(2, "skip", "standby: got (nil)"), R(3, "skip", "standby: got (nil)"),
+                { redis: { cls: "active", text: 'lease:archive = "web1"' } }, lease(19.9), log(RUN_B, 5, "", 4)))] },
+    { cap: "web1 runs the job and archives meetings 1 and 2. Each meeting's notifications and its archived flag are written in one transaction.",
+      beats: [b(1000, merge(clock(4.2, 1000), lease(16), { redis: { cls: "" } }, R(1, "good", "leader: archived 1, 2; on meeting 3"),
+                state(upto(2), 2), log(RUN_B, 7, "", 2)))] },
+    { cap: "cs4500-sys kill web1: the process dies partway through meeting 3. That meeting's transaction never committed, so none of it is saved. And web1 will never renew the lease.",
+      beats: [b(400, merge(R(1, "bad", "crashed (SIGKILL) during meeting 3"), state(upto(2)), log(RUN_B, 8, "bad", 1)))] },
+    { cap: "web2 and web3 keep trying every 5 seconds and keep getting (nil): the key is still there. Nobody has to notice the crash. The lease just runs out: Redis deletes the key at 20.2 s, 20 seconds after web1 set it.",
+      beats: [b(1800, merge(clock(20.2, 1800), lease(0, "late"), R(2, "skip", "standby: (nil) at 5, 10, 15 s"), R(3, "skip", "standby: (nil) at 5, 10, 15 s"),
+                log(RUN_B, 9, "", 1))),
+              b(300, { redis: { text: "(no lease: the key expired)" } })] },
+    { cap: "At 20.3 s web2's SET finds no key: OK. web2 is the new leader. It reads the meetings that still aren't archived, [3, 4, 5, 6], and picks up where web1 stopped. web3's SET, a moment later, gets (nil).",
+      beats: [b(600, merge(clock(20.3, 300), lease(20), R(2, "good", "leader: meetings [3, 4, 5, 6]"), R(3, "skip", "standby: got (nil)"),
+                { redis: { cls: "active", text: 'lease:archive = "web2"' } }, log(RUN_B, 12, "", 3)))] },
+    { cap: "web2 archives meetings 3 to 6, renewing the lease every 5 seconds as it goes, finishes at 28.4 s, and releases the lease.",
+      beats: [b(1400, merge(clock(28.4, 1400), lease(16.9), { redis: { cls: "" } }, R(2, "good", "leader: archived 3, 4, 5, 6; done"),
+                state(upto(6), 6), log(RUN_B, 18, "", 6))),
+              b(300, merge({ redis: { text: "(no lease: web2 released it)" }, lease: { o: 0 } }, R(2, "done", "done; released the lease")))] },
+    { cap: "At 30.4 s web3 gets the lease, finds 0 meetings left, and stops. The result: 14 notifications for 14 pairs, no duplicates; web1 wrote 5 of them before it died, web2 the other 9.",
+      beats: [b(500, merge(clock(30.4, 400), R(3, "done", "got the lease: 0 meetings left"), { inbox: { cls: "good" }, db: { cls: "ok" } },
+                log(RUN_B, 22, "good", 4)))] },
+  ],
+};
+
+// ---------- C: a paused leader ----------
+const RUN_C = [
+  "{dim}# run_election.py, C: two schedulers; web1 is frozen for 24 s before it writes meeting 3",
+  "0.2s web1: SET lease:archive web1 NX PX 20000 -> OK",
+  "0.5s web2: SET lease:archive web2 NX PX 20000 -> (nil)",
+  "2.2s web1: archived meeting 1",
+  "4.2s web1: archived meeting 2",
+  "5.2s web1: renewed the lease (PEXPIRE 20000)",
+  "6.2s web1: about to write meeting 3: PAUSED",
+  "{dim}# 5.5s … 20.5s: web2 gets (nil) every 5 s",
+  "25.5s web2: SET lease:archive web2 NX PX 20000 -> OK",
+  "25.6s web2: 4 meetings to archive: [3, 4, 5, 6]",
+  "27.6s web2: archived meeting 3",
+  "29.6s web2: archived meeting 4",
+  "30.3s web1: wakes up, writes meeting 3",
+  "30.3s web1: renew failed: the lease is web2's",
+  "{fail}30.3s web1: archived meeting 3",
+  "30.3s web1: lost the lease: stopping",
+  "{dim}# 30.5s … 33.6s: web2 renews, archives meetings 5 and 6, and releases the lease",
+  "{fail}notifications: 16 for 14 (member, meeting) pairs; duplicates: [(('ana', 3), 2), (('eli', 3), 2)]",
+];
+const sceneC = {
+  key: "pause",
+  name: "C. A paused leader",
+  intro: "Scenario C: the lease from B, with two replicas. This time the leader doesn't crash. It freezes for 24 seconds (cs4500-sys pause web1 24), the way a long garbage-collection pause or a VM migration freezes a process, right after deciding to write meeting 3.",
+  setup: () => document.querySelector("#dyn").insertAdjacentHTML("beforeend", STAGE),
+  init: merge(R(1, "", "waiting for 02:00"), R(2, "", "waiting for 02:00"), R(3, "skip", "not used in this run"),
+    { redis: { cls: "", text: "(no lease)" }, clock: { n: 0 } }, state({}),
+    code("studyhall/archive.py (excerpt): the nightly job", JOB), log(RUN_C, 1)),
+  steps: [
+    { cap: "As in B: web1 gets the lease, web2 gets (nil), and web1 archives meetings 1 and 2. At 5.2 s web1 renews the lease, so it now runs out at 25.2 s.",
+      beats: [b(1000, merge(clock(5.2, 1000), lease(20), R(1, "good", "leader: archived 1, 2"), R(2, "skip", "standby: got (nil)"),
+                { redis: { text: 'lease:archive = "web1"' } }, state(upto(2)), log(RUN_C, 6, "", 5)))] },
+    { cap: "At 6.2 s web1 has checked that it still holds the lease and prepared meeting 3, and then it freezes. Everything in the process stops, including the thread that renews the lease. web1 can't tell; to web1, no time passes.",
+      beats: [b(500, merge(clock(6.2, 400), lease(19), R(1, "active", "FROZEN, about to write meeting 3\n(still thinks it's the leader)"),
+                code("studyhall/archive.py (excerpt): web1 froze after this check", JOB.replace("    if not still_leader():", "{now}    if not still_leader():")),
+                log(RUN_C, 7, "", 1)))] },
+    { cap: "The lease runs out at 25.2 s. At 25.5 s web2's SET gets OK: web2 is now the leader, correctly, as far as Redis knows. It reads [3, 4, 5, 6] and archives meetings 3 and 4.",
+      beats: [b(1600, merge(clock(25.2, 1600), lease(0, "late"), log(RUN_C, 8, "", 1))),
+              b(300, { redis: { text: "(no lease: the key expired)" } }),
+              b(1000, merge(clock(29.6, 1000), lease(15.9), R(2, "good", "leader: archived 3, 4"),
+                { redis: { cls: "active", text: 'lease:archive = "web2"' } }, state({ 1: 1, 2: 1, 3: 1, 4: 1 }, 4), log(RUN_C, 12, "", 4)))] },
+    { cap: "At 30.3 s web1 wakes. Its renewal thread finds the lease is web2's, but the main thread already passed its check before it froze, so it writes meeting 3 anyway. Ana and Eli get the “Project sync” email twice. For that moment there were two leaders.",
+      beats: [b(600, merge(clock(30.3, 400), lease(15.2), R(1, "bad", "woke up, wrote meeting 3 again,\nthen saw it had lost the lease"),
+                { redis: { cls: "" }, inbox: { cls: "bad" } }, state({ 1: 1, 2: 1, 3: 2, 4: 1 }, 3), log(RUN_C, 16, "bad", 4)))] },
+    { cap: "web2 finishes. The real totals: 16 notifications for 14 pairs. Checking the lease just before writing can't prevent this, because the pause can fall between the check and the write. The fix has to be where the write lands: scenario D.",
+      beats: [b(600, merge(clock(33.6, 500), R(2, "done", "archived 3, 4, 5, 6; done"), { db: { cls: "alert" }, lease: { o: 0 }, redis: { text: "(no lease: web2 released it)" } },
+                state({ 1: 1, 2: 1, 3: 2, 4: 1, 5: 1, 6: 1 }), log(RUN_C, 18, "bad", 2)))] },
+  ],
+};
+
+// ---------- D: fencing tokens ----------
+const RUN_D = [
+  "{dim}# run_election.py, D: the same run, with fencing tokens",
+  "0.2s web1: SET lease:archive web1 NX PX 20000 -> OK",
+  "0.2s web1: INCR fence:archive -> 33",
+  "0.5s web2: SET lease:archive web2 NX PX 20000 -> (nil)",
+  "2.2s web1: archived meeting 1",
+  "4.2s web1: archived meeting 2",
+  "5.2s web1: renewed the lease (PEXPIRE 20000)",
+  "6.2s web1: about to write meeting 3: PAUSED",
+  "{dim}# 5.5s … 20.5s: web2 gets (nil) every 5 s",
+  "25.5s web2: SET lease:archive web2 NX PX 20000 -> OK",
+  "25.5s web2: INCR fence:archive -> 34",
+  "27.6s web2: archived meeting 3",
+  "29.6s web2: archived meeting 4",
+  "30.3s web1: wakes up, writes meeting 3",
+  "30.3s web1: renew failed: the lease is web2's",
+  "{pass}30.3s web1: write for meeting 3 REJECTED by the database: token 33 < 34",
+  "{dim}# 30.5s … 33.6s: web2 renews, archives meetings 5 and 6, and releases the lease",
+  "{pass}notifications: 14 for 14 (member, meeting) pairs; duplicates: []",
+];
+const sceneD = {
+  key: "fence",
+  name: "D. Fencing tokens",
+  intro: "Scenario D: the same pause, with one change. Whoever takes the lease also takes the next number from a Redis counter (INCR fence:archive), and every write the job makes checks that number in the database, in the same transaction. (The counter was set to 32 before the run so the numbers match slide 9.)",
+  setup: () => document.querySelector("#dyn").insertAdjacentHTML("beforeend", STAGE),
+  init: merge(R(1, "", "waiting for 02:00"), R(2, "", "waiting for 02:00"), R(3, "skip", "not used in this run"),
+    { redis: { cls: "", text: "(no lease)\nfence:archive = 32" }, clock: { n: 0 } }, state({}, 0, 0),
+    code("studyhall/archive.py (excerpt): the fence check", FENCE_CODE(false)), log(RUN_D, 1)),
+  steps: [
+    { cap: "web1 gets the lease and then INCR fence:archive, which returns 33: web1's token. A token only ever goes up, so a later leader always holds a bigger one.",
+      beats: [b(600, merge(clock(0.5, 300), lease(19.7), R(1, "good", "leader, token 33"), R(2, "skip", "standby: got (nil)"),
+                { redis: { cls: "active", text: 'lease:archive = "web1"\nfence:archive = 33' } }, log(RUN_D, 4, "", 3)))] },
+    { cap: "web1 archives meetings 1 and 2. Each transaction first locks the fence row, checks that 33 is not smaller than the token stored there, and stores 33. Then, at 6.2 s, web1 freezes, as in C.",
+      beats: [b(1000, merge(clock(6.2, 1000), lease(19), { redis: { cls: "" } }, R(1, "active", "FROZEN, about to write meeting 3\nwith token 33"),
+                state(upto(2), 0, 33), log(RUN_D, 8, "", 4)))] },
+    { cap: "The lease runs out. At 25.5 s web2 takes it and gets token 34. Its writes for meetings 3 and 4 store 34 in the fence row.",
+      beats: [b(1600, merge(clock(25.2, 1600), lease(0, "late"))),
+              b(1000, merge(clock(29.6, 1000), lease(15.9), R(2, "good", "leader, token 34: archived 3, 4"),
+                { redis: { cls: "active", text: 'lease:archive = "web2"\nfence:archive = 34' } }, state({ 1: 1, 2: 1, 3: 1, 4: 1 }, 4, 34), log(RUN_D, 13, "", 5)))] },
+    { cap: "At 30.3 s web1 wakes and writes meeting 3 with token 33. The transaction reads the fence row: 34. Since 33 < 34, it raises Fenced and rolls back, so nothing is written. Ana gets “Project sync” once. The database, not the paused process, decided.",
+      beats: [b(600, merge(clock(30.3, 400), lease(15.2), R(1, "bad", "woke up: write REJECTED (33 < 34)"), { redis: { cls: "" } },
+                code("studyhall/archive.py (excerpt): the fence check", FENCE_CODE(true), "good"),
+                state({ 1: 1, 2: 1, 3: 1, 4: 1 }, 0, 34), log(RUN_D, 16, "", 3)))] },
+    { cap: "web2 finishes: 14 notifications for 14 pairs, no duplicates. Slide 10 states the honest guarantee: at most one replica acts at a time, unless a pause outlasts the lease; fencing (or making the job idempotent) covers that case.",
+      beats: [b(600, merge(clock(33.6, 500), R(2, "done", "archived 3, 4, 5, 6; done"), { db: { cls: "ok" }, inbox: { cls: "good" }, lease: { o: 0 } },
+                state(upto(6), 0, 34), log(RUN_D, 18, "good", 2)))] },
+  ],
+};
+
+Anim.start({ scenes: [sceneA, sceneB, sceneC, sceneD] });
+</script>
+</body>
+</html>

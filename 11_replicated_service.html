@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replicated, load-balanced StudyHall · CS 4500</title>
+<style>
+:root {
+  --teal: #1C7293; --ink: #1A1A1A; --muted: #55606a; --rule: #d6dce1; --tint: #F2F7F9;
+  --req: #1C7293; --resp: #2E7D32; --bad: #C62828; --retry: #6A4C93; --warn: #8A5300;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: #fff;
+  font: 400 1.05rem/1.5 Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+header { border-bottom: 3px solid var(--rule); padding: 14px 24px 10px; }
+.kicker { margin: 0; color: var(--teal); font-weight: 700; font-size: .9rem; letter-spacing: .05em; text-transform: uppercase; }
+h1 { margin: 2px 0 0; font: 700 1.75rem/1.25 "Noto Serif", Georgia, "Times New Roman", serif; }
+.sub { margin: 4px 0 0; color: var(--muted); }
+main.anim { max-width: 1180px; margin: 0 auto; padding: 14px 20px 40px; }
+button, select { font: inherit; font-size: .95rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.tabs button { border: 1px solid var(--teal); background: #fff; color: var(--teal); border-radius: 18px; padding: 5px 14px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--teal); color: #fff; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.controls button { border: 1px solid #9fb0bb; background: #fff; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+.controls button.primary { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 700; }
+.controls button:disabled { opacity: .45; cursor: default; }
+.controls label { margin-left: 6px; color: var(--muted); }
+.stepnum { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid #f0a500; outline-offset: 2px; }
+svg.stage { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 10px; background: #fff; }
+.caption { min-height: 4.6em; margin: 12px 0 6px; padding: 10px 16px; font-size: 1.2rem; line-height: 1.45;
+  background: var(--tint); border-left: 6px solid var(--teal); border-radius: 4px; }
+.keys { margin: 4px 0 14px; color: var(--muted); font-size: .9rem; }
+kbd { font: .85em ui-monospace, Menlo, Consolas, monospace; border: 1px solid #b9c3ca; border-radius: 4px; padding: 0 4px; background: #f7f9fa; }
+.transcript { border-top: 1px solid var(--rule); padding-top: 8px; }
+.transcript summary { cursor: pointer; color: var(--teal); font-weight: 700; }
+.transcript h3 { margin: 14px 0 4px; font-size: 1.05rem; }
+.transcript ol { margin-top: 4px; } .transcript li { margin-bottom: 4px; max-width: 80ch; }
+
+/* ---- SVG ---- */
+svg text { white-space: pre; font-family: Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; fill: var(--ink); }
+svg .mono, svg .pkt text { font-family: ui-monospace, Menlo, Consolas, "Courier New", monospace; }
+.wire { stroke: #9aa7b0; stroke-width: 3; stroke-dasharray: 2 6; stroke-linecap: round; }
+.router { fill: #fff; stroke: #9aa7b0; stroke-width: 2; }
+.netlabel { fill: var(--muted); font-size: 15px; font-style: italic; }
+.node { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2.5; }
+.nodettl { font-size: 21px; font-weight: 700; }
+.nodesub { fill: var(--muted); font-size: 14px; }
+.stat { font-size: 14px; font-weight: 700; fill: var(--teal); }
+.pkt rect { fill: var(--req); }
+.pkt text { fill: #fff; font-size: 13px; }
+.pkt.resp rect { fill: var(--resp); }
+.pkt.retry rect { fill: var(--retry); }
+.pkt.lost rect { fill: var(--bad); }
+.pkt.dim rect { fill: #8d99a2; }
+.pkt.small rect { fill: #4b8fab; }
+.xmark circle { fill: #fff; stroke: var(--bad); stroke-width: 3; }
+.xmark path { stroke: var(--bad); stroke-width: 4; stroke-linecap: round; }
+.xmark text { fill: var(--bad); font-weight: 700; font-size: 14px; }
+.clock text { font-size: 24px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.timer text { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.timer .track { fill: #e3e8ec; } .timer .bar { fill: var(--teal); }
+.timer .tick { stroke: var(--bad); stroke-width: 2; } .timer .ticklbl { font-size: 11px; font-weight: 400; fill: var(--bad); }
+.timer.late text { fill: var(--bad); } .timer.late .bar { fill: var(--bad); }
+.bubble path { fill: #FFF8E6; stroke: var(--warn); stroke-width: 1.5; }
+.bubble text { font-size: 14px; fill: #4a3000; }
+.bubble.good path { fill: #EAF6EB; stroke: var(--resp); } .bubble.good text { fill: #1e4d21; }
+.db .cyl { fill: #F4F6F8; stroke: #6f7f8a; stroke-width: 2; }
+.db .ttl { font-size: 14px; font-weight: 700; fill: var(--muted); }
+.db .t { font-size: 13px; }
+.db.alert .cyl { stroke: var(--bad); stroke-width: 3; fill: #FDECEC; }
+.db.ok .cyl { stroke: var(--resp); stroke-width: 3; fill: #EAF6EB; }
+.panel rect { fill: #1f2a30; }
+.panel .ttl { fill: #9fd3e6; font-size: 13px; font-weight: 700; letter-spacing: .05em; }
+.panel .t { fill: #f2f2f2; font-size: 14px; }
+.note rect { fill: var(--tint); stroke: var(--teal); stroke-width: 2; }
+.note .ttl { font-size: 17px; font-weight: 700; fill: var(--teal); }
+.note .t { font-size: 15px; }
+.seq-ttl { font-size: 18px; font-weight: 700; }
+.seq-clock { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.seq-actor rect { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2; }
+.seq-actor text { font-size: 14px; font-weight: 700; }
+.lifeline { stroke: #9aa7b0; stroke-width: 2; stroke-dasharray: 5 5; }
+.arr-req { stroke: var(--req); stroke-width: 2.2; }
+.arr-resp { stroke: var(--resp); stroke-width: 2.2; }
+.seq-lbl { font-size: 11.5px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.seq-lbl.resp { fill: var(--resp); }
+.divider { stroke: var(--rule); stroke-width: 2; }
+.big-note .t { font-size: 17px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* ---------- TDD stage ---------- */
+.tdd-box > rect, .tdd-outer > rect { fill: #fff; stroke: #c9d3d9; stroke-width: 1.5; }
+.tdd-box .ttl, .tdd-outer .ttl { font-size: 11px; font-weight: 700; letter-spacing: .06em; fill: var(--muted); }
+.tdd-outer .t { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.tdd-outer.red > rect { fill: #FDECEC; stroke: var(--bad); stroke-width: 2.5; }
+.tdd-outer.red .t { fill: var(--bad); font-weight: 700; }
+.tdd-outer.green > rect { fill: #E8F5E9; stroke: var(--resp); stroke-width: 2.5; }
+.tdd-outer.green .t { fill: var(--resp); font-weight: 700; }
+.tdd-loop { fill: none; stroke: #8a939b; stroke-width: 1.5; }
+.tdd-pill rect { fill: #fff; stroke-width: 2; }
+.tdd-pill text { font-size: 11.5px; font-weight: 700; }
+.tdd-pill.red rect { stroke: var(--bad); } .tdd-pill.red text { fill: var(--bad); }
+.tdd-pill.green rect { stroke: var(--resp); } .tdd-pill.green text { fill: var(--resp); }
+.tdd-pill.refactor rect { stroke: var(--retry); } .tdd-pill.refactor text { fill: var(--retry); }
+.tdd-pill.on text { fill: #fff; }
+.tdd-pill.red.on rect { fill: var(--bad); } .tdd-pill.green.on rect { fill: var(--resp); } .tdd-pill.refactor.on rect { fill: var(--retry); }
+.tdd-list .t { font-size: 12.5px; }
+.tdd-commits .t { font: 11px ui-monospace, Menlo, Consolas, monospace; }
+.tdd-pane > rect:first-child { fill: #fff; stroke: #b7c0c6; stroke-width: 1.5; }
+.tdd-pane .tbar { fill: #eef1f3; }
+.tdd-pane .ttl { font: 700 12px ui-monospace, Menlo, Consolas, monospace; fill: #44505a; }
+.tdd-pane .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #1a1a1a; }
+.tdd-pane.active > rect:first-child { stroke: #B26A00; stroke-width: 3; }
+.tdd-pane.active .tbar { fill: #FFF1D0; }
+.tdd-term > rect { fill: #1f2a30; stroke: #1f2a30; stroke-width: 3; }
+.tdd-term .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #e6edf3; }
+.tdd-term.fail > rect { stroke: var(--bad); } .tdd-term.pass > rect { stroke: var(--resp); } .tdd-term.err > rect { stroke: #B26A00; }
+/* line tags: {add} {del} {dim} {fail} {pass} {err} {now} {done} */
+.ln-add { fill: #1a7f37; font-weight: 700; }
+.ln-del { fill: #cf222e; text-decoration: line-through; }
+.ln-dim { fill: #8a939b; }
+.ln-fail { fill: #cf222e; font-weight: 700; }
+.ln-pass { fill: #1a7f37; font-weight: 700; }
+.ln-err { fill: #9a5b00; font-weight: 700; }
+.ln-now { fill: var(--teal); font-weight: 700; }
+.ln-done { fill: #8a939b; text-decoration: line-through; }
+.tdd-term .ln-fail { fill: #ff7b72; } .tdd-term .ln-pass { fill: #7ee787; } .tdd-term .ln-err { fill: #f0b72f; }
+.tdd-term .ln-dim { fill: #8b949e; }
+/* ---- the middleware stage ---- */
+.mw-box > rect.frame { fill: #EAF4F8; stroke: var(--teal); stroke-width: 2; }
+.mw-box .ttl { font: 700 14px ui-monospace, Menlo, Consolas, monospace; fill: #1a1a1a; }
+.mw-box .t { font-size: 12.5px; fill: var(--muted); }
+.mw-box.ours > rect.frame { fill: #F3EEF9; stroke: var(--retry); }
+.mw-box.client > rect.frame, .mw-box.hook > rect.frame { fill: #fff; stroke: #8a99a3; }
+.mw-box.viewbox > rect.frame { fill: #fff; stroke: #1a1a1a; }
+.mw-box.done > rect.frame { fill: #F2F8F3; stroke: #7FB383; }
+.mw-box.active > rect.frame { fill: #FFF1D0; stroke: #B26A00; stroke-width: 3.5; }
+.mw-box.active .t { fill: #5a3a00; }
+.mw-box.good > rect.frame { fill: #E8F5E9; stroke: var(--resp); stroke-width: 3.5; }
+.mw-box.good .t { fill: #1e4d21; }
+.mw-box.bad > rect.frame { fill: #FDECEC; stroke: var(--bad); stroke-width: 3.5; }
+.mw-box.bad .t { fill: var(--bad); font-weight: 700; }
+.mw-box.skip > rect.frame { fill: #f3f4f5; stroke: #b7c0c6; stroke-dasharray: 5 4; }
+.mw-box.skip .ttl, .mw-box.skip .t { fill: #9aa5ad; }
+.mw-card > rect { fill: #fff; stroke: #c9d3d9; stroke-width: 1.5; }
+.mw-card .ttl { font-size: 11px; font-weight: 700; letter-spacing: .06em; fill: var(--muted); }
+.mw-card .t { font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.mw-card .t.prose { font: 13px Calibri, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+.mw-card.active > rect { stroke: #B26A00; stroke-width: 3; }
+.mw-card.good > rect { stroke: var(--resp); stroke-width: 3; }
+.mw-card.bad > rect { stroke: var(--bad); stroke-width: 3; }
+.mw-dark > rect { fill: #1f2a30; stroke: #1f2a30; stroke-width: 3; }
+.mw-dark.bad > rect { stroke: var(--bad); } .mw-dark.good > rect { stroke: var(--resp); }
+.mw-dark .ttl { font: 700 11px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .04em; fill: #9fd3e6; }
+.mw-dark .t { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: #e6edf3; }
+.mw-dark .ln-now { fill: #79c0ff; } .mw-dark .ln-fail { fill: #ff7b72; } .mw-dark .ln-pass, .mw-dark .ln-add { fill: #7ee787; }
+.mw-dark .ln-err { fill: #f0b72f; } .mw-dark .ln-dim { fill: #8b949e; }
+.mw-lane { stroke: #c9d3d9; stroke-width: 2; stroke-dasharray: 4 5; }
+.mw-lanelbl { font-size: 11.5px; fill: var(--muted); }
+.mw-mark circle { fill: var(--req); stroke: #fff; stroke-width: 2; }
+.mw-mark text { fill: #fff; font-weight: 700; font-size: 14px; }
+.mw-mark.up circle { fill: var(--resp); }
+.mw-mark.bad circle { fill: var(--bad); }
+/* ---- Module 11: replicas, shards, leases ---- */
+.rs-wire line { stroke: #c9d3d9; stroke-width: 2.5; }
+.rs-wire.on line { stroke: var(--req); stroke-width: 4; }
+.rs-wire.down line { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 6 5; }
+.rs-wire.off line { stroke: #e3e8ec; }
+.rs-db .ttl { font-size: 13px; }
+.rs-db .t { font-size: 11.5px; }
+.db.active .cyl { stroke: #B26A00; stroke-width: 3; fill: #FFF1D0; }
+.db.dim .cyl { stroke: #c9d3d9; } .db.dim .ttl, .db.dim .t { fill: #9aa5ad; }
+.mw-mark.amber circle { fill: #B26A00; } .mw-mark.dim circle { fill: #9aa5ad; }
+/* shard colors: each is also written out in text, never color alone */
+.s0 { --sc: #1C7293; } .s1 { --sc: #6A4C93; } .s2 { --sc: #B26A00; } .s3 { --sc: #2E7D32; }
+.chip rect { fill: #fff; stroke: var(--sc, #9aa5ad); stroke-width: 2.5; }
+.chip .band { fill: var(--sc, #9aa5ad); stroke: none; }
+.chip text { font-size: 13px; } .chip .lbl { font-weight: 700; } .chip .sh { fill: #fff; font: 700 11.5px ui-monospace, Menlo, Consolas, monospace; }
+.chip.moved rect:first-child { stroke-width: 4; stroke-dasharray: 5 3; }
+.chip.moved .mv { fill: var(--bad); font-weight: 700; }
+.chip.kept .mv { fill: var(--muted); }
+.ring-base { fill: none; stroke: #d6dce1; stroke-width: 10; }
+.ring-arc { fill: none; stroke: var(--sc); stroke-width: 10; stroke-linecap: butt; }
+.rpt path { fill: var(--sc); stroke: #fff; stroke-width: 2; }
+.rpt text { font: 700 12px ui-monospace, Menlo, Consolas, monospace; fill: var(--sc); }
+.gdot circle { fill: #fff; stroke: var(--sc); stroke-width: 3; }
+.gdot text { font-size: 11px; font-weight: 700; fill: #1a1a1a; }
+.gdot.moved circle { fill: #FDECEC; stroke-width: 4; }
+.gauge .track { fill: #e3e8ec; } .gauge .bar { fill: var(--teal); }
+.gauge text { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gauge.late .bar { fill: var(--bad); } .gauge.late text { fill: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <p class="kicker">CS 4500 · Module 11 · Distributed Systems Patterns I · Animation</p>
+  <h1>Replicated, load-balanced services: StudyHall behind the course’s proxy</h1>
+  <p class="sub">Identical StudyHall instances behind the course’s round-robin proxy, with the same flags as Part 2’s Procfile. In A, any instance can answer any request, and a new instance gets traffic once its health check passes. In B, an instance crashes and the proxy routes around it. In C, one piece of state kept in each instance’s memory breaks the pattern. Every response and log line shown is real: gunicorn, Django 6.1, PostgreSQL 16, Redis 6.2, and <code>cs4500_sys.proxy</code>.</p>
+</header>
+<main class="anim">
+  <svg class="stage" viewBox="0 0 1000 680" role="img" aria-label="Animated diagram: Ana's and Ben's browsers on the left, the course's proxy in the middle, three StudyHall instances (web1, web2, web3) to its right, and PostgreSQL and Redis on the far right. A blue marker carries each request from a browser through the proxy to an instance, and a green or red marker carries the response back. Below: the responses the browsers got, the configuration, and the proxy's real log. The caption below describes each step."></svg>
+</main>
+<script>
+"use strict";
+/* CS 4500 step-through animation engine.
+   A page calls Anim.start({scenes}). Each scene: {name, intro, init, steps, setup?}.
+   A step is {cap, beats}; a beat is {dur, set: {elementId: {prop: value, ...}}}.
+   Numeric props tween (x, y, s, o, len, w, n); the rest are set at the beat's start
+   (text, title, cls, fmt). Per element, _dur/_delay/_ease override the beat's timing. */
+const Anim = (() => {
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const REDUCE = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const NUMERIC = ["x", "y", "s", "o", "len", "w", "n"];
+  const els = new Map();
+  let state = {};
+  let scenes = [], scene = null, sceneIdx = 0;
+  let cur = 0, animating = null, token = 0, playing = false, speed = 1;
+  let svg, dyn, ui = {};
+
+  // ---------- helpers for pages ----------
+  const b = (dur, set) => ({ dur, set });
+  const show = (...ids) => Object.fromEntries(ids.map((id) => [id, { o: 1 }]));
+  function node(tag, attrs, parent, text) {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    (parent || dyn).appendChild(e);
+    return e;
+  }
+
+  // ---------- element registry ----------
+  function linesOf(t) {
+    const spans = t.querySelectorAll("tspan");
+    return spans.length ? [...spans].map((s) => s.textContent).join("\n") : t.textContent;
+  }
+  function register(el) {
+    const d = el.dataset;
+    const base = {
+      x: +(d.x || 0), y: +(d.y || 0), s: 1, o: d.o !== undefined ? +d.o : 0,
+      len: d.len !== undefined ? +d.len : 1, w: +(d.w || 0), n: +(d.n || 0), cls: "",
+    };
+    const t = el.querySelector(".t") || (el.tagName === "text" ? el : null);
+    if (t) base.text = linesOf(t);
+    const ttl = el.querySelector(".ttl");
+    if (ttl) base.title = ttl.textContent;
+    const num = el.querySelector(".num");
+    if (num) { base.fmt = num.dataset.fmt || "{n}"; base.dec = +(num.dataset.dec || 0); }
+    if (el.tagName === "line") {
+      el._full = ["x1", "y1", "x2", "y2"].map((a) => +el.getAttribute(a));
+    }
+    el._baseClass = el.getAttribute("class") || "";
+    els.set(el.id, { el, base });
+  }
+  function setText(t, str) {
+    while (t.firstChild) t.removeChild(t.firstChild);
+    const x = t.getAttribute("x") || 0;
+    String(str).split("\n").forEach((line, i) => {
+      const s = document.createElementNS(SVGNS, "tspan");
+      s.setAttribute("x", x);
+      if (i) s.setAttribute("dy", t.dataset.lh || "1.35em");
+      // A line may start with a style tag such as {add} or {fail}; it becomes the tspan's class (ln-add, ln-fail).
+      const m = /^\{([a-z]+)\}/.exec(line);
+      if (m) { s.setAttribute("class", "ln-" + m[1]); line = line.slice(m[0].length); }
+      s.textContent = line === "" ? " " : line;
+      t.appendChild(s);
+    });
+  }
+  function render(id) {
+    const rec = els.get(id), p = state[id];
+    if (!rec || !p) return;
+    const el = rec.el;
+    if (el.tagName === "line") {
+      const [x1, y1, x2, y2] = el._full;
+      el.setAttribute("x2", x1 + (x2 - x1) * p.len);
+      el.setAttribute("y2", y1 + (y2 - y1) * p.len);
+    } else {
+      el.setAttribute("transform", `translate(${p.x} ${p.y})` + (p.s !== 1 ? ` scale(${p.s})` : ""));
+    }
+    el.style.opacity = Math.max(0, Math.min(1, p.o));
+    el.style.visibility = p.o <= 0.001 ? "hidden" : "visible";
+    el.setAttribute("class", (rec.el._baseClass + " " + (p.cls || "")).trim());
+    if (p.text !== undefined && el._shown !== p.text) {
+      const t = el.querySelector(".t") || (el.tagName === "text" ? el : null);
+      if (t) setText(t, p.text);
+      el._shown = p.text;
+    }
+    if (p.title !== undefined) {
+      const ttl = el.querySelector(".ttl");
+      if (ttl && ttl.textContent !== p.title) ttl.textContent = p.title;
+    }
+    const num = el.querySelector(".num");
+    if (num) num.textContent = p.fmt.replace("{n}", p.n.toFixed(p.dec));
+    const bar = el.querySelector(".bar");
+    if (bar) bar.setAttribute("width", Math.max(0, p.w));
+  }
+  function renderAll() { for (const id of els.keys()) render(id); }
+  function ensure(id) {
+    if (!els.has(id)) throw new Error("Animation: no element with id " + id);
+  }
+  function applyFinal(set) {
+    for (const id in set) {
+      ensure(id);
+      for (const k in set[id]) if (k[0] !== "_") state[id][k] = set[id][k];
+    }
+  }
+  function reset() {
+    state = {};
+    for (const [id, { base }] of els) state[id] = { ...base };
+    applyFinal(scene.init || {});
+  }
+
+  // ---------- tweening ----------
+  const ease = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
+  function runBeat(beat, tok) {
+    const set = beat.set || {};
+    const tracks = [];
+    let total = REDUCE ? 0 : (beat.dur || 0) / speed;
+    for (const id in set) {
+      ensure(id);
+      const p = set[id];
+      const dur = REDUCE ? 0 : (p._dur !== undefined ? p._dur : beat.dur || 0) / speed;
+      const delay = REDUCE ? 0 : (p._delay || 0) / speed;
+      const lin = (p._ease || beat.ease) === "linear";
+      const tr = { id, dur, delay, lin, from: {}, to: {}, started: false, discrete: {} };
+      for (const k in p) {
+        if (k[0] === "_") continue;
+        if (NUMERIC.includes(k)) { tr.to[k] = p[k]; } else { tr.discrete[k] = p[k]; }
+      }
+      total = Math.max(total, delay + dur);
+      tracks.push(tr);
+    }
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      const frame = (now) => {
+        if (tok !== token) return resolve(false);
+        const t = now - t0;
+        for (const tr of tracks) {
+          if (t < tr.delay) continue;
+          if (!tr.started) {
+            tr.started = true;
+            Object.assign(state[tr.id], tr.discrete);
+            for (const k in tr.to) tr.from[k] = state[tr.id][k];
+          }
+          let u = tr.dur <= 0 ? 1 : Math.min(1, (t - tr.delay) / tr.dur);
+          u = tr.lin ? u : ease(u);
+          for (const k in tr.to) state[tr.id][k] = tr.from[k] + (tr.to[k] - tr.from[k]) * u;
+          render(tr.id);
+        }
+        if (t < total) requestAnimationFrame(frame); else resolve(true);
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
+  // ---------- navigation ----------
+  function caption(text) { ui.caption.textContent = text; }
+  function updateUI() {
+    const n = scene.steps.length;
+    const shown = animating !== null ? animating + 1 : cur;
+    ui.stepnum.textContent = `Step ${shown} of ${n}`;
+    ui.back.disabled = shown === 0;
+    ui.next.disabled = cur >= n && animating === null;
+    ui.play.textContent = playing ? "❚❚ Pause" : "▶ Play all";
+    ui.play.setAttribute("aria-pressed", playing ? "true" : "false");
+  }
+  function goTo(k) {
+    token++;
+    animating = null;
+    k = Math.max(0, Math.min(scene.steps.length, k));
+    reset();
+    for (let i = 0; i < k; i++) for (const beat of scene.steps[i].beats) applyFinal(beat.set || {});
+    renderAll();
+    cur = k;
+    caption(k === 0 ? scene.intro : scene.steps[k - 1].cap);
+    updateUI();
+  }
+  async function next() {
+    if (animating !== null) { goTo(animating + 1); return true; }
+    if (cur >= scene.steps.length) return false;
+    const k = cur, tok = ++token;
+    animating = k;
+    caption(scene.steps[k].cap);
+    updateUI();
+    for (const beat of scene.steps[k].beats) {
+      if (!(await runBeat(beat, tok))) return false;
+    }
+    if (tok !== token) return false;
+    animating = null;
+    cur = k + 1;
+    updateUI();
+    return true;
+  }
+  function back() {
+    stop();
+    goTo(animating !== null ? animating : cur - 1);
+  }
+  function stop() { playing = false; if (scene) updateUI(); }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function play() {
+    if (playing) { stop(); return; }
+    if (cur >= scene.steps.length) goTo(0);
+    playing = true;
+    updateUI();
+    while (playing && cur < scene.steps.length) {
+      const before = sceneIdx;
+      const ok = await next();
+      if (!ok || !playing || before !== sceneIdx) break;
+      const cap = scene.steps[cur - 1].cap;
+      const read = REDUCE ? 4000 : 1800 + cap.length * 38;
+      const t0 = performance.now();
+      while (playing && performance.now() - t0 < read / speed && cur < scene.steps.length) await sleep(100);
+    }
+    playing = false;
+    updateUI();
+  }
+  function setScene(i) {
+    stop();
+    token++;
+    sceneIdx = i;
+    scene = scenes[i];
+    for (const e of dyn.querySelectorAll("[data-a]")) els.delete(e.id);
+    while (dyn.firstChild) dyn.removeChild(dyn.firstChild);
+    if (scene.setup) scene.setup();
+    for (const e of dyn.querySelectorAll("[data-a]")) register(e);
+    ui.tabs.querySelectorAll("button").forEach((btn, j) => {
+      btn.setAttribute("aria-selected", j === i ? "true" : "false");
+      btn.tabIndex = j === i ? 0 : -1;
+    });
+    goTo(0);
+  }
+
+  // ---------- page chrome ----------
+  function buildUI(root) {
+    const html = `
+      <div class="tabs" role="tablist" aria-label="Scenarios"></div>
+      <div class="controls">
+        <button type="button" data-act="restart" title="Restart (Home)">⏮ Restart</button>
+        <button type="button" data-act="back" title="Back (←)">◀ Back</button>
+        <button type="button" data-act="next" class="primary" title="Next (→ or Space)">Next ▶</button>
+        <button type="button" data-act="play" title="Play all (P)" aria-pressed="false">▶ Play all</button>
+        <label>Speed <select data-act="speed">
+          <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+          <option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+        <span class="stepnum" aria-live="off"></span>
+      </div>`;
+    root.insertAdjacentHTML("afterbegin", html);
+    root.insertAdjacentHTML("beforeend",
+      `<p class="caption" role="status" aria-live="polite"></p>
+       <p class="keys">Keyboard: <kbd>→</kbd> or <kbd>Space</kbd> next, <kbd>←</kbd> back, <kbd>Home</kbd> restart, <kbd>P</kbd> play/pause.</p>
+       <details class="transcript"><summary>Text version (every step of every scenario)</summary><div></div></details>`);
+    ui.tabs = root.querySelector(".tabs");
+    ui.caption = root.querySelector(".caption");
+    ui.stepnum = root.querySelector(".stepnum");
+    ui.back = root.querySelector('[data-act="back"]');
+    ui.next = root.querySelector('[data-act="next"]');
+    ui.play = root.querySelector('[data-act="play"]');
+    root.querySelector('[data-act="restart"]').onclick = () => { stop(); goTo(0); };
+    ui.back.onclick = back;
+    ui.next.onclick = () => { stop(); next(); };
+    ui.play.onclick = play;
+    root.querySelector('[data-act="speed"]').onchange = (e) => { speed = +e.target.value; };
+    scenes.forEach((sc, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.textContent = sc.name;
+      btn.onclick = () => setScene(i);
+      ui.tabs.appendChild(btn);
+    });
+    if (scenes.length < 2) ui.tabs.hidden = true;
+    const tr = root.querySelector(".transcript div");
+    for (const sc of scenes) {
+      if (scenes.length > 1) { const h = document.createElement("h3"); h.textContent = sc.name; tr.appendChild(h); }
+      const p = document.createElement("p"); p.textContent = sc.intro; tr.appendChild(p);
+      const ol = document.createElement("ol");
+      for (const st of sc.steps) { const li = document.createElement("li"); li.textContent = st.cap; ol.appendChild(li); }
+      tr.appendChild(ol);
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.target.closest && e.target.closest("select, input, textarea, summary")) return;
+      if (e.key === "ArrowRight" || (e.key === " " && !e.target.closest("button"))) { e.preventDefault(); stop(); next(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
+      else if (e.key === "Home") { e.preventDefault(); stop(); goTo(0); }
+      else if (e.key === "p" || e.key === "P") { play(); }
+      else if (e.target.getAttribute && e.target.getAttribute("role") === "tab" && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        const j = (sceneIdx + (e.key === "ArrowDown" ? 1 : scenes.length - 1)) % scenes.length;
+        setScene(j); ui.tabs.children[j].focus();
+      }
+    });
+  }
+
+  function start(opts) {
+    scenes = opts.scenes;
+    svg = document.querySelector("svg.stage");
+    if (opts.stage === "packet") svg.insertAdjacentHTML("afterbegin", packetStage());
+    if (opts.stage === "tdd") svg.insertAdjacentHTML("afterbegin", tddStage(!!opts.outer));
+    if (opts.stage === "mw") svg.insertAdjacentHTML("afterbegin", mwStage());
+    dyn = svg.querySelector("#dyn") || node("g", { id: "dyn" }, svg);
+    for (const e of svg.querySelectorAll("[data-a]")) register(e);
+    buildUI(document.querySelector(".anim"));
+    const want = new URLSearchParams(location.search).get("scene");
+    const idx = scenes.findIndex((s) => s.key === want);
+    setScene(idx >= 0 ? idx : 0);
+    const step = parseInt(new URLSearchParams(location.search).get("step"), 10);
+    if (step > 0) goTo(step);
+  }
+
+  // ---------- the standard client / network / server stage ----------
+  // Lanes: requests travel at y=137 (x from L to R), responses at y=203 (x from R to L).
+  const L = 228, R = 562, MID = 395, REQY = 137, RESPY = 203;
+  function packetStage() {
+    let s = `
+    <defs>
+      <marker id="ah-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1C7293"/></marker>
+      <marker id="ah-resp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2E7D32"/></marker>
+    </defs>
+    <g id="clock" data-a class="clock"><text class="num" x="500" y="56" text-anchor="middle" data-fmt="elapsed: {n} ms"></text></g>
+    <g id="net" data-a>
+      <line x1="220" y1="195" x2="780" y2="195" class="wire"/>
+      <circle cx="330" cy="195" r="7" class="router"/><circle cx="500" cy="195" r="7" class="router"/><circle cx="670" cy="195" r="7" class="router"/>
+      <text class="t netlabel" x="500" y="110" text-anchor="middle">the network: Wi‑Fi, ISP, routers, proxies</text>
+    </g>
+    <g id="client" data-a>
+      <rect class="node" x="30" y="120" width="190" height="150" rx="12"/>
+      <text class="nodettl" x="125" y="150" text-anchor="middle">Client</text>
+      <text class="t nodesub" x="125" y="172" text-anchor="middle">browser or app</text>
+    </g>
+    <g id="cstat" data-a><text class="t stat" x="125" y="207" text-anchor="middle"></text></g>
+    <g id="server" data-a>
+      <rect class="node" x="780" y="120" width="190" height="150" rx="12"/>
+      <text class="nodettl" x="875" y="150" text-anchor="middle">Server</text>
+      <text class="t nodesub" x="875" y="172" text-anchor="middle">Django app</text>
+    </g>
+    <g id="sstat" data-a><text class="t stat" x="875" y="207" text-anchor="middle"></text></g>
+    <g id="timer" data-a class="timer">
+      <text class="num" x="30" y="300" data-fmt="waiting: {n} s" data-dec="1"></text>
+      <rect class="track" x="30" y="308" width="190" height="10" rx="5"/>
+      <rect class="bar" x="30" y="308" width="0" height="10" rx="5"/>
+      <line class="tick" x1="220" y1="302" x2="220" y2="324"/>
+      <text class="ticklbl" x="220" y="338" text-anchor="end">timeout</text>
+    </g>
+    <g id="cbub" data-a class="bubble">
+      <path d="M30 352 H62 L72 340 L82 352 H240 a10 10 0 0 1 10 10 V420 a10 10 0 0 1 -10 10 H30 a10 10 0 0 1 -10 -10 V362 a10 10 0 0 1 10 -10z"/>
+      <text class="t" x="32" y="374"></text>
+    </g>
+    <g id="db" data-a class="db">
+      <path class="cyl" d="M790 300 a85 12 0 0 0 170 0 a85 12 0 0 0 -170 0 V412 a85 12 0 0 0 170 0 V300"/>
+      <text class="ttl" x="875" y="334" text-anchor="middle">orders table</text>
+      <text class="t mono" x="800" y="358">(no orders)</text>
+    </g>
+    <g id="panel" data-a class="panel">
+      <rect x="265" y="290" width="500" height="222" rx="8"/>
+      <text class="ttl" x="280" y="313"></text>
+      <text class="t mono" x="280" y="340" data-lh="1.4em"></text>
+    </g>
+    <g id="note" data-a class="note">
+      <rect x="265" y="290" width="500" height="222" rx="8"/>
+      <text class="ttl" x="280" y="316"></text>
+      <text class="t" x="280" y="346" data-lh="1.5em"></text>
+    </g>`;
+    for (let i = 1; i <= 6; i++) {
+      s += `<g id="p${i}" data-a class="pkt"><rect width="210" height="52" rx="8"/><text class="t" x="11" y="21"></text></g>`;
+    }
+    for (let i = 1; i <= 2; i++) {
+      s += `<g id="x${i}" data-a class="xmark"><circle r="19"/><path d="M-8 -8L8 8M8 -8L-8 8"/><text y="38" text-anchor="middle">lost</text></g>`;
+    }
+    return s;
+  }
+
+
+  // ---------- the TDD stage: test list, cycle, commits | test file, code file, terminal ----------
+  // Ids: outer (only with opts.outer), cycle, cycR, cycG, cycF, list, commits, tpane, cpane, term.
+  function tddStage(outer) {
+    const top = outer ? 88 : 10;
+    let s = "";
+    if (outer) {
+      s += `<g id="outer" data-a data-o="1" class="tdd-outer"><rect x="10" y="10" width="200" height="70" rx="8"/>
+        <text class="ttl" x="22" y="30">OUTER LOOP · HTTP test</text><text class="t" x="22" y="52" data-lh="1.3em"></text></g>`;
+    }
+    s += `<g id="cycle" data-a data-o="1" class="tdd-box"><rect x="10" y="${top}" width="200" height="160" rx="8"/>
+      <text class="ttl" x="22" y="${top + 20}">${outer ? "INNER LOOP · unit tests" : "THE CYCLE"}</text>
+      <path class="tdd-loop" d="M184 ${top + 136} C204 ${top + 136} 204 ${top + 48} 184 ${top + 48}" marker-end="url(#tdd-ah)"/></g>
+      <defs><marker id="tdd-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a939b"/></marker></defs>`;
+    [["cycR", "red", "RED: a failing test"], ["cycG", "green", "GREEN: just enough code"], ["cycF", "refactor", "REFACTOR: clean up"]].forEach(([id, c, label], i) => {
+      const y = top + 32 + i * 42;
+      s += `<g id="${id}" data-a data-o="1" class="tdd-pill ${c}"><rect x="22" y="${y}" width="160" height="32" rx="16"/>
+        <text x="102" y="${y + 21}" text-anchor="middle">${label}</text></g>`;
+    });
+    const ly = top + 168, lh = 440 - ly;
+    s += `<g id="list" data-a data-o="1" class="tdd-box tdd-list"><rect x="10" y="${ly}" width="200" height="${lh}" rx="8"/>
+        <text class="ttl" x="22" y="${ly + 20}">TEST LIST</text><text class="t" x="22" y="${ly + 42}" data-lh="1.45em"></text></g>
+      <g id="commits" data-a data-o="1" class="tdd-box tdd-commits"><rect x="10" y="448" width="200" height="184" rx="8"/>
+        <text class="ttl" x="22" y="468">COMMITS (git log)</text><text class="t" x="22" y="488" data-lh="1.32em"></text></g>
+      <g id="tpane" data-a data-o="1" class="tdd-pane"><rect x="220" y="10" width="770" height="252" rx="8"/>
+        <rect class="tbar" x="220" y="10" width="770" height="24" rx="8"/><text class="ttl" x="234" y="27"></text>
+        <text class="t" x="234" y="54" data-lh="1.3em"></text></g>
+      <g id="cpane" data-a data-o="1" class="tdd-pane"><rect x="220" y="270" width="770" height="262" rx="8"/>
+        <rect class="tbar" x="220" y="270" width="770" height="24" rx="8"/><text class="ttl" x="234" y="287"></text>
+        <text class="t" x="234" y="314" data-lh="1.3em"></text></g>
+      <g id="term" data-a data-o="1" class="tdd-term"><rect x="220" y="540" width="770" height="92" rx="8"/>
+        <text class="t" x="234" y="560" data-lh="1.3em"></text></g>`;
+    return s;
+  }
+
+  // ---------- the middleware stage: a Django MIDDLEWARE stack, top to bottom ----------
+  // Static ids: client, pv (process_view hooks), view, req, resp (left cards), cfg (dark), info (right card),
+  // code (dark, bottom). Per scene, mwLayers(names) gives layer boxes L0..Ln-1 and the markers dn (request, left
+  // lane) and up (response, right lane); insert it into the scene's dynamic layer in setup().
+  const MW = { dnx: 281, upx: 659, top: 31, y: (i) => 66 + i * 54 + 22, pv: 360, view: 416 };
+  function mwBox(id, y, ttl, extra = "") {
+    return `<g id="${id}" data-a data-o="1" class="mw-box ${extra}"><rect class="frame" x="298" y="${y}" width="344" height="44" rx="8"/>
+      <text class="ttl" x="310" y="${y + 18}">${ttl}</text><text class="t" x="310" y="${y + 36}"></text></g>`;
+  }
+  function mwStage() {
+    return `
+    <line class="mw-lane" x1="${MW.dnx}" y1="${MW.top}" x2="${MW.dnx}" y2="${MW.view}"/>
+    <line class="mw-lane" x1="${MW.upx}" y1="${MW.top}" x2="${MW.upx}" y2="${MW.view}"/>
+    <text class="mw-lanelbl" x="${MW.dnx}" y="448" text-anchor="middle">request ↓</text>
+    <text class="mw-lanelbl" x="${MW.upx}" y="448" text-anchor="middle">response ↑</text>
+    ${mwBox("client", 8, "Ana’s browser", "client")}
+    ${mwBox("pv", 338, "URL resolver, then process_view hooks", "hook")}
+    ${mwBox("view", 394, "view: join_group", "viewbox")}
+    <g id="req" data-a data-o="1" class="mw-card"><rect x="8" y="8" width="254" height="214" rx="8"/>
+      <text class="ttl" x="20" y="28">THE REQUEST</text><text class="t" x="20" y="50" data-lh="1.32em"></text></g>
+    <g id="resp" data-a data-o="1" class="mw-card"><rect x="8" y="230" width="254" height="208" rx="8"/>
+      <text class="ttl" x="20" y="250">THE RESPONSE</text><text class="t" x="20" y="272" data-lh="1.32em"></text></g>
+    <g id="cfg" data-a data-o="1" class="mw-dark"><rect x="676" y="8" width="316" height="214" rx="8"/>
+      <text class="ttl" x="690" y="28">settings.py</text><text class="t" x="690" y="52" data-lh="1.32em"></text></g>
+    <g id="info" data-a data-o="1" class="mw-card"><rect x="676" y="230" width="316" height="208" rx="8"/>
+      <text class="ttl" x="688" y="250"></text><text class="t prose" x="688" y="272" data-lh="1.35em"></text></g>
+    <g id="code" data-a data-o="1" class="mw-dark"><rect x="8" y="458" width="984" height="216" rx="8"/>
+      <text class="ttl" x="22" y="478"></text><text class="t" x="22" y="500" data-lh="1.3em"></text></g>`;
+  }
+  function mwLayers(names) {
+    let s = names.map(([name, extra], i) => mwBox("L" + i, 66 + i * 54, name, extra || "")).join("");
+    s += `<g id="dn" data-a class="mw-mark"><circle r="11"/><text y="5" text-anchor="middle">↓</text></g>
+      <g id="up" data-a class="mw-mark up"><circle r="11"/><text y="5" text-anchor="middle">↑</text></g>`;
+    return s;
+  }
+
+  // ---------- building blocks for pages that draw their own stage (Module 11) ----------
+  // panel(kind, id, x, y, w, h, title, opts): kind "box" (teal node; cls active/good/bad/skip/done),
+  // "card" (white; opts.prose for proportional text), or "dark" (code or a log). Text goes in .t.
+  function panel(kind, id, x, y, w, h, ttl, o = {}) {
+    const cls = { box: "mw-box", card: "mw-card", dark: "mw-dark" }[kind] + (o.cls ? " " + o.cls : "");
+    const ty = y + (o.ttlY || 18), tx = x + (o.pad || 12);
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="${cls}">
+      <rect${kind === "box" ? ' class="frame"' : ""} x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>
+      <text class="ttl" x="${tx}" y="${ty}">${ttl}</text>
+      <text class="t${o.prose ? " prose" : ""}" x="${tx}" y="${ty + (o.gap || 19)}" data-lh="${o.lh || "1.32em"}"></text></g>`;
+  }
+  // A database drawn as a cylinder; title above the rows.
+  function cyl(id, x, y, w, h, ttl, o = {}) {
+    const rx = w / 2, ry = 10;
+    return `<g id="${id}" data-a data-o="${o.hidden ? 0 : 1}" class="db rs-db${o.cls ? " " + o.cls : ""}">
+      <path class="cyl" d="M${x} ${y + ry} a${rx} ${ry} 0 0 0 ${w} 0 a${rx} ${ry} 0 0 0 ${-w} 0 V${y + h - ry} a${rx} ${ry} 0 0 0 ${w} 0 V${y + ry}"/>
+      <text class="ttl" x="${x + rx}" y="${y + ry + 22}" text-anchor="middle">${ttl}</text>
+      <text class="t mono" x="${x + 12}" y="${y + ry + 42}" data-lh="1.3em"></text></g>`;
+  }
+  // A marker that moves (a request, a response); place it with {x, y, o}.
+  const mark = (id, label, cls = "") =>
+    `<g id="${id}" data-a class="mw-mark ${cls}"><circle r="11"/><text y="5" text-anchor="middle">${label}</text></g>`;
+  // A connection whose state is a class: on (in use), down (dashed red), off (faded).
+  const wire = (id, x1, y1, x2, y2) =>
+    `<g id="${id}" data-a data-o="1" class="rs-wire"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/></g>`;
+
+  return { start, b, show, node, packetStage, L, R, MID, REQY, RESPY, MW, mwLayers, panel, cyl, mark, wire };
+})();
+</script>
+<script>
+const { b, panel, cyl, mark, wire } = Anim;
+// combine beat sets; when two sets name the same element, their properties combine
+const merge = (...sets) => { const o = {}; for (const s of sets) for (const k in s) o[k] = { ...(o[k] || {}), ...s[k] }; return o; };
+
+// ---------- the stage ----------
+const IY = { 1: 14, 2: 98, 3: 182 };
+const STAGE = panel("box", "ana", 8, 34, 210, 64, "Ana’s browser") + panel("box", "ben", 8, 116, 210, 64, "Ben’s browser") +
+  wire("wa", 218, 66, 276, 100) + wire("wb", 218, 148, 276, 124) +
+  wire("w1", 486, 112, 548, IY[1] + 37) + wire("w2", 486, 112, 548, IY[2] + 37) + wire("w3", 486, 112, 548, IY[3] + 37) +
+  panel("box", "proxy", 276, 60, 210, 104, "proxy (the course’s)") +
+  panel("box", "web1", 548, IY[1], 254, 74, "web1 · gunicorn :8101") + panel("box", "web2", 548, IY[2], 254, 74, "web2 · gunicorn :8102") +
+  panel("box", "web3", 548, IY[3], 254, 74, "web3 · gunicorn :8103") +
+  cyl("pg", 820, 14, 172, 134, "PostgreSQL") + cyl("redis", 820, 160, 172, 96, "Redis") +
+  panel("card", "seen", 8, 270, 560, 170, "WHAT THE BROWSERS GOT (real responses)") +
+  panel("dark", "code", 580, 270, 412, 170, "") + panel("dark", "log", 8, 452, 984, 220, "") +
+  mark("q", "→") + mark("r", "←", "up");
+const setup = () => document.querySelector("#dyn").insertAdjacentHTML("beforeend", STAGE);
+const C = { ana: [218, 66], ben: [218, 148] }, PIN = [276, 112], POUT = [486, 112];
+const IN = (i) => [548, IY[i] + 37];
+// one request: browser -> proxy -> instance i, and the response back. Extra sets land when the request arrives.
+function trip(who, i, atInst = {}, done = {}, opts = {}) {
+  const t = opts.fast ? 180 : 320, bad = opts.bad;
+  const P = ([x, y]) => ({ x, y });
+  return [
+    b(0, merge({ q: { ...P(C[who]), o: 1 }, [who]: { cls: "active" }, ["w" + who[0]]: { cls: "on" } })),
+    b(t, { q: P(PIN) }),
+    b(0, merge({ q: P(POUT) }, opts.via ? opts.via : {})),
+    ...(opts.detour ? opts.detour(t) : []),
+    b(t, merge({ q: P(IN(i)), ["w" + i]: { cls: "on" } })),
+    b(0, merge({ q: { o: 0 }, ["web" + i]: { cls: bad ? "bad" : "active" }, r: { ...P(IN(i)), o: 1, cls: bad ? "up bad" : "up" } }, atInst)),
+    b(t, { r: P(POUT) }),
+    b(t, merge({ r: P(C[who]) })),
+    b(0, merge({ r: { o: 0 }, [who]: { cls: bad ? "bad" : "good" }, ["w" + who[0]]: { cls: "" }, ["w" + i]: { cls: "" } },
+               bad ? {} : { ["web" + i]: { cls: "" } }, done)),
+  ];
+}
+const lines = (arr, n, fresh = 1, win = 12) => arr.slice(0, n)
+  .map((l, i) => (i >= n - fresh && !l.startsWith("{") ? "{now}" : "") + l).slice(-win).join("\n");
+const seen = (arr, n, fresh = 1, cls = "") => ({ seen: { text: lines(arr, n, fresh, 8), cls } });
+const plog = (title, arr, n, fresh = 1, cls = "") => ({ log: { title, text: lines(arr, n, fresh), cls } });
+const LOGT = "THE PROXY’S LOG (real output; request ids shortened)";
+const PROXY_CMD = `# the proxy, with Part 2's flags and a third upstream
+python -m cs4500_sys.proxy --listen 8100
+  --upstream 127.0.0.1:8101 --upstream 127.0.0.1:8102
+  --upstream 127.0.0.1:8103
+  --health /healthz --interval 0.5 --retry connect`;
+const HEALTH = `# studyhall/views.py: GET /healthz
+def health(request):
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+    except Exception as e:
+        return JsonResponse({...}, status=503)   # unhealthy
+    return JsonResponse({"status": "ok"})`;
+
+// ---------- A: any instance can answer ----------
+const SEEN_A = [
+  "ana POST /login/    -> 200 {'user': 'ana', 'instance': 'web1'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web2'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web1'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web1'}",
+  "ben POST /login/    -> 200 {'user': 'ben', 'instance': 'web2'}",
+  "ben GET /groups/7/  -> 200 {'group': 7, 'user': 'ben', 'instance': 'web1'}",
+];
+const SEEN_A2 = [
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web1'}",
+  "ben GET /groups/7/  -> 200 {'group': 7, 'user': 'ben', 'instance': 'web2'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web3'}",
+  "ben GET /groups/7/  -> 200 {'group': 7, 'user': 'ben', 'instance': 'web1'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web2'}",
+  "ben GET /groups/7/  -> 200 {'group': 7, 'user': 'ben', 'instance': 'web3'}",
+];
+const LOG_A = [
+  "upstream 127.0.0.1:8101 is down (health check ConnectionRefusedError)",
+  "upstream 127.0.0.1:8102 is down (health check ConnectionRefusedError)",
+  "upstream 127.0.0.1:8103 is down (health check ConnectionRefusedError)",
+  "proxy on port 8100 -> ['127.0.0.1:8101', '127.0.0.1:8102', '127.0.0.1:8103']; health=/healthz every 0.5s; retry=connect",
+  "upstream 127.0.0.1:8101 is up",
+  "upstream 127.0.0.1:8102 is up",
+  "request_id=f3ed9… POST /login/ -> 127.0.0.1:8101 200 133ms",
+  "request_id=d8995… GET /groups/7/ -> 127.0.0.1:8102 200 4ms",
+  "request_id=0ee3b… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
+  "request_id=22049… GET /groups/7/ -> 127.0.0.1:8101 200 4ms",
+  "request_id=c012a… POST /login/ -> 127.0.0.1:8102 200 130ms",
+  "request_id=9e003… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
+];
+const LOG_A2 = [
+  "upstream 127.0.0.1:8103 is up",
+  "request_id=624a4… GET /groups/7/ -> 127.0.0.1:8101 200 10ms",
+  "request_id=fdde6… GET /groups/7/ -> 127.0.0.1:8102 200 16ms",
+  "request_id=7862d… GET /groups/7/ -> 127.0.0.1:8103 200 8ms",
+  "request_id=7c8b0… GET /groups/7/ -> 127.0.0.1:8101 200 6ms",
+  "request_id=61d05… GET /groups/7/ -> 127.0.0.1:8102 200 5ms",
+  "request_id=53729… GET /groups/7/ -> 127.0.0.1:8103 200 5ms",
+];
+const sceneA = {
+  key: "any",
+  name: "A. Any instance can answer",
+  intro: "Scenario A: the proxy is configured with three instances, but only web1 and web2 are running. Sessions are stored in PostgreSQL (Django's default), not in any instance's memory, so every instance can tell who a request is from.",
+  setup,
+  init: { ana: { text: "" }, ben: { text: "" }, proxy: { text: "round-robin: web1, web2, web3\nchecks GET /healthz every 0.5 s\n--retry connect" },
+          web1: { text: "running" }, web2: { text: "running" }, web3: { cls: "skip", text: "not started" }, w3: { cls: "off" },
+          pg: { text: "django_session:\n(empty)" }, redis: { cls: "dim", text: "(not used here)" },
+          seen: { text: "(no requests yet)" }, code: { title: "THE PROXY", text: PROXY_CMD }, log: { title: LOGT, text: "" } },
+  steps: [
+    { cap: "The proxy checks GET /healthz on every instance every half second. web1 and web2 answer 200, so they're in the rotation. Nothing answers on web3's port: connection refused, so the proxy keeps it out. That check is what makes it safe to list an instance before it's ready.",
+      beats: [b(500, merge({ web3: { text: "not started: health check refused" }, w3: { cls: "down" }, w1: { cls: "" }, w2: { cls: "" },
+                code: { title: "THE HEALTH CHECK EACH INSTANCE ANSWERS", text: HEALTH } }, plog(LOGT, LOG_A, 6, 5)))] },
+    { cap: "Ana signs in. The proxy sends the POST to web1, the next instance in its rotation. web1 checks her password and saves her session in PostgreSQL. Her browser gets a session cookie.",
+      beats: trip("ana", 1, merge({ pg: { cls: "active", text: "django_session:\nana's session" } }, plog(LOGT, LOG_A, 7)),
+                  merge({ ana: { text: "signed in (via web1)" }, pg: { cls: "" } }, seen(SEEN_A, 1))) },
+    { cap: "Ana opens group 7, and this request goes to web2, which has never seen her. It doesn't need to: it looks up her cookie in PostgreSQL and finds her session, so request.user is Ana. This is why statelessness matters: any instance can answer any request.",
+      beats: trip("ana", 2, merge({ pg: { cls: "active" } }, plog(LOGT, LOG_A, 8)), merge({ ana: { text: "group 7 (via web2)" }, pg: { cls: "" } }, seen(SEEN_A, 2))) },
+    { cap: "Two more requests from Ana, both to web1. The rotation is web1, web2, web3, but web3 is out, so its turn goes to the next instance that is up. Ben signs in through web2 and opens group 7 on web1. PostgreSQL now holds two sessions.",
+      beats: [...trip("ana", 1, plog(LOGT, LOG_A, 9), seen(SEEN_A, 3), { fast: true }),
+              ...trip("ana", 1, plog(LOGT, LOG_A, 10), seen(SEEN_A, 4), { fast: true }),
+              ...trip("ben", 2, merge({ pg: { text: "django_session:\nana's session\nben's session" } }, plog(LOGT, LOG_A, 11)),
+                      merge({ ben: { text: "signed in (via web2)" } }, seen(SEEN_A, 5)), { fast: true }),
+              ...trip("ben", 1, plog(LOGT, LOG_A, 12), merge({ ben: { text: "group 7 (via web1)" } }, seen(SEEN_A, 6, 6)), { fast: true })] },
+    { cap: "Scaling out: start web3. Nobody tells the proxy; within half a second its health check gets 200 from web3 and puts it in the rotation. Adding capacity means starting another identical instance, not making one instance bigger.",
+      beats: [b(500, merge({ web3: { cls: "good", text: "started: health check 200" }, w3: { cls: "" } }, plog(LOGT, LOG_A2, 1)))] },
+    { cap: "Six more requests from Ana and Ben now go web1, web2, web3, web1, web2, web3. Each instance gets a third of the traffic, and it doesn't matter which instance a user lands on.",
+      beats: [...trip("ana", 1, plog(LOGT, LOG_A2, 2), seen(SEEN_A2, 1), { fast: true }),
+              ...trip("ben", 2, plog(LOGT, LOG_A2, 3), seen(SEEN_A2, 2), { fast: true }),
+              ...trip("ana", 3, plog(LOGT, LOG_A2, 4), seen(SEEN_A2, 3), { fast: true }),
+              b(400, merge({ web3: { cls: "" }, ana: { cls: "" }, ben: { cls: "" } }, plog(LOGT, LOG_A2, 7, 3), seen(SEEN_A2, 6, 3)))] },
+  ],
+};
+
+// ---------- B: an instance crashes ----------
+const SEEN_B = [
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web1'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web3'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web3'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web1'}",
+  "{dim}(web2 started again)",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web2'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web3'}",
+  "ana GET /groups/7/  -> 200 {'group': 7, 'user': 'ana', 'instance': 'web1'}",
+];
+const LOG_B = [
+  "{dim}# SIGKILL to web2's whole process group (what cs4500-sys kill web2 does)",
+  "request_id=c992c… GET /groups/7/ -> 127.0.0.1:8101 200 6ms",
+  "upstream 127.0.0.1:8102 is down (connection failed)",
+  "request_id=1157d… GET /groups/7/ -> 127.0.0.1:8103 200 4ms after trying ['127.0.0.1:8102']",
+  "request_id=0933c… GET /groups/7/ -> 127.0.0.1:8103 200 4ms",
+  "request_id=6b43d… GET /groups/7/ -> 127.0.0.1:8101 200 4ms",
+  "upstream 127.0.0.1:8102 is up",
+  "request_id=672bd… GET /groups/7/ -> 127.0.0.1:8102 200 3ms",
+  "request_id=d0d53… GET /groups/7/ -> 127.0.0.1:8103 200 3ms",
+  "request_id=0e080… GET /groups/7/ -> 127.0.0.1:8101 200 3ms",
+];
+const sceneB = {
+  key: "crash",
+  name: "B. An instance crashes",
+  intro: "Scenario B: all three instances are up and Ana is signed in. Then web2 crashes: SIGKILL to its gunicorn master and its worker, what cs4500-sys kill web2 does. (Killing only the master isn't a crash: in a first try, the orphaned worker kept answering requests.)",
+  setup,
+  init: { ana: { text: "signed in" }, ben: { cls: "skip", text: "" }, proxy: { text: "round-robin: web1, web2, web3\nchecks GET /healthz every 0.5 s\n--retry connect" },
+          web1: { text: "running" }, web2: { text: "running" }, web3: { text: "running" },
+          pg: { text: "django_session:\nana's session" }, redis: { cls: "dim", text: "(not used here)" },
+          seen: { text: "(no requests yet)" }, code: { title: "THE PROXY", text: PROXY_CMD }, log: { title: LOGT, text: "" } },
+  steps: [
+    { cap: "web2's processes are killed. The proxy doesn't know yet: its next health check is up to half a second away. Ana's next request happens to be web1's turn, and gets 200 as usual.",
+      beats: [b(400, merge({ web2: { cls: "bad", text: "crashed (SIGKILL)" } }, plog(LOGT, LOG_B, 1, 1))),
+              ...trip("ana", 1, plog(LOGT, LOG_B, 2), seen(SEEN_B, 1))] },
+    { cap: "The next request is web2's turn. The proxy tries to connect to port 8102: connection refused. A refused connection means the request never reached web2, so it's safe to send it elsewhere, even a POST. The proxy takes web2 out and sends the request on to web3. Ana sees a normal 200.",
+      beats: trip("ana", 3, plog(LOGT, LOG_B, 4, 2), seen(SEEN_B, 2), {
+        detour: (t) => [b(t, { q: { x: 548, y: IY[2] + 37 }, w2: { cls: "on" } }),
+                        b(400, { web2: { cls: "bad", text: "crashed: connection refused" }, w2: { cls: "down" }, q: { cls: "bad" } }),
+                        b(t, { q: { x: POUT[0], y: POUT[1], cls: "" } })] }) },
+    { cap: "With web2 out, its turns go to the next instance that is up: web3, then web1. Every request still succeeds, now on two instances instead of three.",
+      beats: [...trip("ana", 3, plog(LOGT, LOG_B, 5), seen(SEEN_B, 3), { fast: true }),
+              ...trip("ana", 1, plog(LOGT, LOG_B, 6), seen(SEEN_B, 4), { fast: true })] },
+    { cap: "Restart web2 (cs4500-sys start web2). The proxy never restarts anything; its health check only decides where traffic goes, which is the job of a readiness check. Restarting a dead or stuck process is the job of a liveness check and whatever supervises the processes. Once /healthz answers 200 again, web2 is back in the rotation.",
+      beats: [b(500, merge({ web2: { cls: "good", text: "restarted: health check 200" }, w2: { cls: "" } }, plog(LOGT, LOG_B, 7), seen(SEEN_B, 5)))] },
+    { cap: "Back to web2, web3, web1. The retry in step 2 worked because the connection was refused. If web2 had died in the middle of a request, the proxy couldn't know whether the request ran, so with --retry connect the client gets a 502: Module 1's lost-response problem, and the reason POSTs need idempotency keys.",
+      beats: [...trip("ana", 2, plog(LOGT, LOG_B, 8), seen(SEEN_B, 6), { fast: true }),
+              ...trip("ana", 3, plog(LOGT, LOG_B, 9), seen(SEEN_B, 7), { fast: true }),
+              ...trip("ana", 1, plog(LOGT, LOG_B, 10), merge({ web2: { cls: "" } }, seen(SEEN_B, 8)), { fast: true })] },
+  ],
+};
+
+// ---------- C: state in an instance's memory ----------
+const LOCMEM = `# config/settings.py
+CACHES = {"default": {"BACKEND":
+    "django.core.cache.backends.locmem.LocMemCache"}}
+
+# Module 9's RateLimitMiddleware, on every POST:
+cache.add(key, 0, timeout=60)    # "rl:user:ana"
+if cache.incr(key) > 5:
+    return JsonResponse({"error": "too many requests"},
+                        status=429)`;
+const REDIS = `# config/settings.py (was LocMemCache)
+{add}CACHES = {"default": {
+{add}    "BACKEND":
+{add}        "django.core.cache.backends.redis.RedisCache",
+{add}    "LOCATION": "redis://127.0.0.1:56379/0"}}
+
+# RateLimitMiddleware: unchanged`;
+const post = (n, inst, status) => `ana POST /groups/7/join/ #${String(n).padStart(2)} -> ${status}${inst ? " " + inst : ""}`;
+const SEEN_C = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => post(n, n % 2 ? "web1" : "web2", 201))
+  .concat(["{fail}" + post(11, "", 429), "{fail}" + post(12, "", 429), "201s: 10"]);
+const SEEN_C2 = [1, 2, 3, 4, 5].map((n) => post(n, n % 2 ? "web1" : "web2", 201))
+  .concat([6, 7, 8, 9, 10, 11, 12].map((n) => "{fail}" + post(n, "", 429))).concat(["201s: 5"]);
+const LOG_C = [
+  "request_id=cdfec\u2026 POST /login/ -> 127.0.0.1:8101 200 149ms",
+  "request_id=9872d\u2026 GET /groups/7/ -> 127.0.0.1:8102 200 4ms",
+  "request_id=f2f3d\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
+  "request_id=2bf84\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
+  "request_id=eaf76\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
+  "request_id=4bf42\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 4ms",
+  "request_id=8d558\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
+  "request_id=9d020\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
+  "request_id=f397a\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
+  "request_id=9d3cf\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
+  "request_id=f5dd1\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
+  "request_id=2f57f\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
+  "request_id=bbcd5\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
+  "request_id=9596f\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
+];
+const LOG_C2 = [
+  "request_id=81dd9\u2026 POST /login/ -> 127.0.0.1:8101 200 180ms",
+  "request_id=11b9d\u2026 GET /groups/7/ -> 127.0.0.1:8102 200 4ms",
+  "request_id=ee6c6\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
+  "request_id=ad8cb\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 28ms",
+  "request_id=4af7c\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 4ms",
+  "request_id=63b4f\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 201 3ms",
+  "request_id=65f09\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 201 3ms",
+  "request_id=64689\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
+  "request_id=75f6f\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
+  "request_id=bcf04\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
+  "request_id=90650\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
+  "request_id=c458a\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
+  "request_id=4ec72\u2026 POST /groups/7/join/ -> 127.0.0.1:8101 429 3ms",
+  "request_id=3bf9a\u2026 POST /groups/7/join/ -> 127.0.0.1:8102 429 3ms",
+];
+const cnt = (n) => `LocMemCache in this process:\nrl:user:ana = ${n}`;
+const sceneC = {
+  key: "memory",
+  name: "C. State in one instance’s memory",
+  intro: "Scenario C: two instances, one gunicorn worker each, and Module 9's rate limiter: at most 5 POSTs a minute per user. The limiter counts with Django's cache, and CACHES is LocMemCache, which keeps the cache in the memory of each process. Ana posts 12 times in a row.",
+  setup,
+  init: { ana: { text: "signed in" }, ben: { cls: "skip", text: "" }, proxy: { text: "round-robin: web1, web2\nchecks GET /healthz every 0.5 s\n--retry connect" },
+          web1: { text: cnt(0) }, web2: { text: cnt(0) }, web3: { cls: "skip", text: "not used in this run" }, w3: { cls: "off" },
+          pg: { text: "django_session:\nana's session" }, redis: { cls: "dim", text: "(not used yet)" },
+          seen: { text: "(no requests yet)" }, code: { title: "THE RATE LIMIT", text: LOCMEM }, log: { title: LOGT, text: "" } },
+  steps: [
+    { cap: "POST 1 goes to web1, whose own counter goes to 1. POST 2 goes to web2, whose own counter, a different one in a different process, also goes to 1. Neither instance knows about the other's count.",
+      beats: [...trip("ana", 1, { web1: { text: cnt(1) } }, seen(SEEN_C, 1), { fast: true }),
+              ...trip("ana", 2, { web2: { text: cnt(1) } }, seen(SEEN_C, 2), { fast: true })] },
+    { cap: "POSTs 3 to 10 alternate the same way. Each instance counts five of Ana's POSTs, and each one is at or under the limit, so all ten get 201 Created.",
+      beats: [b(900, merge({ web1: { text: cnt(5) }, web2: { text: cnt(5) } }, seen(SEEN_C, 10, 8)))] },
+    { cap: "POST 11 lands on web1, whose count goes to 6: 429. POST 12 lands on web2: 6, 429. A limit of 5 a minute let 10 through, because each instance enforced it alone.",
+      beats: [...trip("ana", 1, { web1: { cls: "bad", text: cnt(6) } }, seen(SEEN_C, 11), { fast: true, bad: true }),
+              ...trip("ana", 2, { web2: { cls: "bad", text: cnt(6) } }, merge(seen(SEEN_C, 13, 3, "bad"), plog(LOGT, LOG_C, LOG_C.length, 2)), { fast: true, bad: true })] },
+    { cap: "And Part 2's Procfile runs 2 gunicorn workers per instance, so two instances means four processes and four counters. How many POSTs get through then depends on which worker takes each one: in our runs, anywhere from 10 to all 12.",
+      beats: [b(400, merge({ web1: { cls: "bad", text: "2 workers: 2 counters" }, web2: { cls: "bad", text: "2 workers: 2 counters" } }))] },
+    { cap: "The fix is to keep the counter where every process sees the same one: CACHES = RedisCache. Same middleware, same 12 POSTs: 5 get 201, and the sixth gets 429 whichever instance it lands on. That's the rule for this pattern: an instance keeps nothing in its own memory that the next request might need.",
+      beats: [b(600, merge({ web1: { cls: "good", text: "no counter of its own" }, web2: { cls: "good", text: "no counter of its own" },
+                redis: { cls: "ok", text: "one shared counter:\n:1:rl:user:ana" }, ana: { cls: "", text: "6th POST: 429" }, code: { title: "THE FIX", text: REDIS, cls: "good" } },
+                seen(SEEN_C2, 13, 8, "good"), plog(LOGT + ": THE FIX", LOG_C2, LOG_C2.length, 2, "good")))] },
+  ],
+};
+
+Anim.start({ scenes: [sceneA, sceneB, sceneC] });
+</script>
+</body>
+</html>
